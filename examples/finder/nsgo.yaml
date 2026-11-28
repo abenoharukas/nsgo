@@ -1,0 +1,12 @@
+name: Finder
+id: dev.oneo.nsgo.finder
+version: 0.1.0
+
+dev:
+  target: native
+
+build:
+  targets: [macos_arm64, macos_x64]
+
+macos:
+  category: public.app-category.utilities
