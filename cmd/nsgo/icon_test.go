@@ -245,8 +245,10 @@ func TestWriteMacIconModernActoolDoesNotFallback(t *testing.T) {
 func TestWriteMacIconModernActoolCompilesIcon(t *testing.T) {
 	isolateIconCache(t)
 	want := []byte("compiled icon")
+	versions := 0
 	ctx := withProcessRunner(t, func(_ context.Context, cmd processCommand) ([]byte, error) {
 		if strings.Join(cmd.args, " ") == "actool --version" {
+			versions++
 			return actoolVersionPlist("26.0"), nil
 		}
 		if len(cmd.args) < 2 || cmd.args[0] != "actool" || cmd.args[1] != "--compile" {
@@ -291,6 +293,9 @@ func TestWriteMacIconModernActoolCompilesIcon(t *testing.T) {
 	}
 	if !bytes.Equal(data, want) {
 		t.Errorf("compiled icon = %q, want %q", data, want)
+	}
+	if versions != 1 {
+		t.Errorf("actool --version ran %d times, want 1", versions)
 	}
 }
 

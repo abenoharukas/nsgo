@@ -219,16 +219,16 @@ func writeMacIcon(ctx context.Context, p *project, resources string) (string, er
 	}
 	switch filepath.Ext(p.Icon.Apple) {
 	case ".icon":
-		version, err := output(ctx, "xcrun", "actool", "--version")
+		version, err := actoolVersion(ctx)
 		if err != nil {
-			return "", fmt.Errorf("the asset catalog needs Xcode's actool: %w", err)
+			return "", err
 		}
 		supported, err := actoolSupportsIconComposer(version)
 		if err != nil {
 			return "", err
 		}
 		if supported {
-			return compileIcon(ctx, p.Icon.Apple, resources, "macosx", minimum, nil)
+			return compileAssetsWith(ctx, version, []string{p.Icon.Apple}, iconAssetName(p.Icon.Apple), resources, "macosx", minimum, nil)
 		}
 		fallback := strings.TrimSuffix(p.Icon.Apple, ".icon") + ".icns"
 		if data, err := os.ReadFile(fallback); err == nil {
@@ -604,18 +604,32 @@ func actoolSupportsIconComposer(version string) (bool, error) {
 	return parsed[0] >= 26, nil
 }
 
+// actoolVersion returns what actool --version prints, the plist naming its Xcode's version.
+func actoolVersion(ctx context.Context) (string, error) {
+	version, err := output(ctx, "xcrun", "actool", "--version")
+	if err != nil {
+		return "", fmt.Errorf("the asset catalog needs Xcode's actool: %w", err)
+	}
+	return version, nil
+}
+
 // compileAssets writes actool's output to out and caches it by tool version, arguments and source files. name is empty for catalogs without an icon.
 func compileAssets(ctx context.Context, inputs []string, name, out, platform, minimum string, idioms []string) (string, error) {
+	version, err := actoolVersion(ctx)
+	if err != nil {
+		return "", err
+	}
+	return compileAssetsWith(ctx, version, inputs, name, out, platform, minimum, idioms)
+}
+
+// compileAssetsWith is compileAssets for the actool whose version is already read.
+func compileAssetsWith(ctx context.Context, version string, inputs []string, name, out, platform, minimum string, idioms []string) (string, error) {
 	args := []string{"--platform", platform, "--minimum-deployment-target", minimum}
 	if name != "" {
 		args = append(args, "--app-icon", name)
 	}
 	for _, idiom := range idioms {
 		args = append(args, "--target-device", idiom)
-	}
-	version, err := output(ctx, "xcrun", "actool", "--version")
-	if err != nil {
-		return "", fmt.Errorf("the asset catalog needs Xcode's actool: %w", err)
 	}
 	sum := sha256.New()
 	fmt.Fprintf(sum, "%s\n%q\n", version, args)
