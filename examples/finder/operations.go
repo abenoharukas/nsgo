@@ -5,7 +5,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -232,4 +234,135 @@ func openTerminal(folder string) error {
 		return err
 	}
 	return exec.Command("/usr/bin/open", "-a", "Terminal", folder).Run()
+}
+
+func parseFileDropURIs(uris []string) []string {
+	seen := make(map[string]bool, len(uris))
+	out := make([]string, 0, len(uris))
+	for _, raw := range uris {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			continue
+		}
+		var path string
+		if strings.HasPrefix(raw, "file://") {
+			u, err := url.Parse(raw)
+			if err != nil || u.Scheme != "file" {
+				continue
+			}
+			path = u.Path
+		} else if strings.HasPrefix(raw, "/") {
+			path = raw
+		} else {
+			continue
+		}
+		path = filepath.Clean(path)
+		if path == "" || path == "." || seen[path] {
+			continue
+		}
+		if _, err := os.Lstat(path); err != nil {
+			continue
+		}
+		seen[path] = true
+		out = append(out, path)
+	}
+	return out
+}
+
+func moveOrCopyToFolder(paths []string, targetDir string, copyOnly bool) ([]string, error) {
+	targetAbs, err := resolveDirectory(targetDir, ".")
+	if err != nil {
+		return nil, err
+	}
+	var moved []string
+	for _, src := range paths {
+		srcAbs := filepath.Clean(src)
+		if srcAbs == targetAbs || strings.HasPrefix(targetAbs, srcAbs+string(filepath.Separator)) {
+			continue
+		}
+		if !copyOnly && filepath.Dir(srcAbs) == targetAbs {
+			continue
+		}
+		dst := uniqueDestPath(targetAbs, filepath.Base(srcAbs))
+		if !copyOnly {
+			if err := os.Rename(srcAbs, dst); err == nil {
+				moved = append(moved, dst)
+				continue
+			}
+		}
+		if err := copyEntry(srcAbs, dst); err != nil {
+			return moved, err
+		}
+		if !copyOnly {
+			if err := os.RemoveAll(srcAbs); err != nil {
+				return moved, err
+			}
+		}
+		moved = append(moved, dst)
+	}
+	return moved, nil
+}
+
+func uniqueDestPath(targetDir, baseName string) string {
+	candidate := filepath.Join(targetDir, baseName)
+	if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) {
+		return candidate
+	}
+	ext := filepath.Ext(baseName)
+	stem := strings.TrimSuffix(baseName, ext)
+	for i := 1; i < 10000; i++ {
+		suffix := " copy"
+		if i > 1 {
+			suffix = fmt.Sprintf(" copy %d", i)
+		}
+		name := stem + suffix + ext
+		candidate = filepath.Join(targetDir, name)
+		if _, err := os.Lstat(candidate); errors.Is(err, fs.ErrNotExist) {
+			return candidate
+		}
+	}
+	return filepath.Join(targetDir, fmt.Sprintf("%s-%d%s", stem, time.Now().UnixNano(), ext))
+}
+
+func copyEntry(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&fs.ModeSymlink != 0 {
+		target, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(target, dst)
+	}
+	if info.IsDir() {
+		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if err := copyEntry(filepath.Join(src, entry.Name()), filepath.Join(dst, entry.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		return err
+	}
+	return out.Close()
 }

@@ -25,6 +25,7 @@ const (
 	navigationPush navigationKind = iota
 	navigationBack
 	navigationForward
+	navigationReload
 )
 
 type browser struct {
@@ -51,6 +52,7 @@ type browser struct {
 	detailGen    int
 	detailCancel context.CancelFunc
 	pendingPath  string
+	dropTarget   *core.Signal[string]
 	terminalOpen func(string) error
 }
 
@@ -77,6 +79,7 @@ func newBrowser(cx *core.Scope, initialPath string, terminalOpen func(string) er
 		details:      core.NewSignal(cx, (*itemDetails)(nil)),
 		columns:      core.NewSignal(cx, 6),
 		selection:    base.NewSelection(cx, false),
+		dropTarget:   core.NewSignal(cx, ""),
 		terminalOpen: terminalOpen,
 	}
 }
@@ -458,4 +461,55 @@ func (b *browser) selectionChanged(*base.Selection) {
 
 func (b *browser) changed() {
 	b.revision.Set(b.revision.Get() + 1)
+}
+
+func (b *browser) dropFiles(uris []string, targetDir string, copyOnly bool) {
+	b.dropTarget.Set("")
+	paths := parseFileDropURIs(uris)
+	if len(paths) == 0 || targetDir == "" || b.loading.Get() {
+		return
+	}
+	currentDir := b.path.Get()
+	generation := b.generation
+	go func() {
+		moved, err := moveOrCopyToFolder(paths, targetDir, copyOnly)
+		b.cx.Post(func() {
+			if generation != b.generation {
+				return
+			}
+			if err != nil {
+				b.status.Set(err.Error())
+				b.changed()
+				return
+			}
+			if len(moved) == 0 {
+				return
+			}
+			verb := "Moved"
+			if copyOnly {
+				verb = "Copied"
+			}
+			label := "item"
+			if len(moved) != 1 {
+				label = "items"
+			}
+			b.status.Set(fmt.Sprintf("%s %d %s to %s", verb, len(moved), label, filepath.Base(targetDir)))
+			affectsCurrent := targetDir == currentDir
+			if !affectsCurrent {
+				for _, src := range paths {
+					if filepath.Dir(filepath.Clean(src)) == currentDir {
+						affectsCurrent = true
+						break
+					}
+				}
+			}
+			if affectsCurrent {
+				if targetDir == currentDir {
+					b.pendingPath = moved[0]
+				}
+				b.load(currentDir, navigationReload)
+			}
+			b.changed()
+		})
+	}()
 }

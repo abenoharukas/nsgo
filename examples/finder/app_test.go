@@ -439,3 +439,56 @@ func TestFinderWorkflow(t *testing.T) {
 	app.Press("text:New Folder")
 	app.WaitFor("id:finder-entry-untitled folder", time.Second)
 }
+
+func TestFinderDragAndDrop(t *testing.T) {
+	root := t.TempDir()
+	targetDir := filepath.Join(root, "TargetDir")
+	documents := filepath.Join(root, "Documents")
+	externalDir := t.TempDir()
+	for _, dir := range []string{targetDir, documents} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	blendPath := filepath.Join(root, "model.blend")
+	if err := os.WriteFile(blendPath, []byte("BLENDER"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	objPath := filepath.Join(externalDir, "scene.obj")
+	if err := os.WriteFile(objPath, []byte("v 0 0 0\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.WaitFor("id:finder-entry-model.blend", time.Second)
+
+	// Dragging an item offers it to another app, as Blender or Finder takes it.
+	if paths := app.DragFilesOut("id:finder-entry-model.blend", core.DragCopied); len(paths) != 1 || paths[0] != blendPath {
+		t.Fatalf("dragged out %v, want [%s]", paths, blendPath)
+	}
+
+	// Dropping onto a folder entry moves the file into that folder.
+	app.DropFiles("id:finder-entry-TargetDir", "file://"+blendPath)
+	app.WaitUntil(2*time.Second, func() bool {
+		_, err := os.Stat(filepath.Join(targetDir, "model.blend"))
+		return err == nil && len(app.Query("id:finder-entry-model.blend")) == 0
+	})
+
+	// Dropping onto a sidebar favorite moves the file into that destination.
+	app.DropFiles("id:sidebar-documents-drop", "file://"+filepath.Join(targetDir, "model.blend"))
+	app.WaitUntil(2*time.Second, func() bool {
+		_, err := os.Stat(filepath.Join(documents, "model.blend"))
+		return err == nil
+	})
+
+	// Dropping an external file onto the folder background imports it into the current folder.
+	app.DropFiles("id:finder-drop-zone", "file://"+objPath)
+	app.WaitFor("id:finder-entry-scene.obj", 2*time.Second)
+}

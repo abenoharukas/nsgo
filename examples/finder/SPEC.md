@@ -88,7 +88,7 @@ func normalizePath(input, base string) (string, error) {
 
 - Adding destructive operations such as delete or overwrite.
 - Adding dependencies, new platform services, or changes outside `examples/finder`, its changelog fragment, and the `ARCHITECTURE.md` example row.
-- Expanding to tabs, Quick Look, drag-out, search, tags, or copy/move.
+- Expanding to tabs, Quick Look, search, or tags.
 
 ### Never
 
@@ -112,6 +112,7 @@ func normalizePath(input, base string) (string, error) {
 - Icon grid and list views show the same directory contents and preserve selection across switches.
 - Items sort by Name, Kind, Date Modified, or Size (ascending/descending) via toolbar menu, list column headers, context menu, and View menu.
 - The right-hand detail panel shows file/folder metadata (size, path, timestamps, permissions, and async folder size) and image preview + image metadata when an image is selected.
+- Dragging an item out starts a native file drag session (`View.Desktop.DragFiles`) for cross-app drop (such as Blender, macOS Finder, or Terminal); dropping files/folders onto folder rows, sidebar favorites, or the folder background moves them safely without overwriting existing items.
 - Core actions are available from the toolbar, context menu, and keyboard shortcuts.
 - Unit/UI tests and the macOS check pass.
 

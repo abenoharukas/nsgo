@@ -86,10 +86,60 @@ func (b *browser) view() core.Node {
 
 func (b *browser) sidebarItems() []ui.SidebarItem {
 	return []ui.SidebarItem{
-		{ID: b.home, Text: "Home", Icon: lucide.House, TestID: "sidebar-home"},
-		{ID: filepath.Join(b.home, "Desktop"), Text: "Desktop", Icon: lucide.Monitor, TestID: "sidebar-desktop"},
-		{ID: filepath.Join(b.home, "Documents"), Text: "Documents", Icon: lucide.Files, TestID: "sidebar-documents"},
-		{ID: filepath.Join(b.home, "Downloads"), Text: "Downloads", Icon: lucide.Download, TestID: "sidebar-downloads"},
+		b.sidebarDropItem(b.home, "Home", "sidebar-home", lucide.House),
+		b.sidebarDropItem(filepath.Join(b.home, "Desktop"), "Desktop", "sidebar-desktop", lucide.Monitor),
+		b.sidebarDropItem(filepath.Join(b.home, "Documents"), "Documents", "sidebar-documents", lucide.Files),
+		b.sidebarDropItem(filepath.Join(b.home, "Downloads"), "Downloads", "sidebar-downloads", lucide.Download),
+	}
+}
+
+func (b *browser) sidebarDropItem(targetDir, text, testID string, icon func() *core.SVG) ui.SidebarItem {
+	colors := ui.ColorsOf(b.cx)
+	return ui.SidebarItem{
+		ID:     targetDir,
+		Text:   text,
+		Icon:   icon,
+		TestID: testID,
+		Content: core.View{
+			TestID: testID + "-drop",
+			Style: core.Style{
+				FlexGrow:     1,
+				MinWidth:     core.Pt(0),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          8,
+				CornerRadius: 6,
+				Padding:      core.Symmetric(2, 4),
+			},
+			StyleFunc: func() core.Style {
+				if b.dropTarget.Get() == targetDir {
+					return core.Style{
+						Background:  ui.Alpha(colors.Accent(), 0.16),
+						BorderWidth: 1,
+						BorderColor: colors.Accent(),
+					}
+				}
+				return core.Style{}
+			},
+			OnFileDragEnter: func() { b.dropTarget.Set(targetDir) },
+			OnFileDragLeave: func() {
+				if b.dropTarget.Get() == targetDir {
+					b.dropTarget.Set("")
+				}
+			},
+			OnFileDrop: func(uris []string) {
+				b.dropFiles(uris, targetDir, false)
+			},
+			Children: []core.Node{
+				ui.Icon(icon, 16, colors.Accent),
+				core.Text{
+					Content:   text,
+					MaxLines:  1,
+					Style:     ui.TypeBody.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}),
+					StyleFunc: ui.Colored(colors.Text),
+				},
+			},
+		},
 	}
 }
 
@@ -274,6 +324,7 @@ func (b *browser) sortMenuItems(prefix string) []core.Node {
 }
 
 func (b *browser) content() core.Node {
+	colors := ui.ColorsOf(b.cx)
 	return core.Dynamic(func(*core.Scope) core.Node {
 		if b.loading.Get() {
 			return centeredMessage("Loading…")
@@ -281,39 +332,64 @@ func (b *browser) content() core.Node {
 		if err := b.loadError.Get(); err != nil {
 			return centeredMessage(err.Error())
 		}
+		currentDir := b.path.Get()
 		entries := b.currentEntries()
+		var inner core.Node
 		if len(entries) == 0 {
-			return ui.ContextMenu{
+			inner = ui.ContextMenu{
 				Trigger:  centeredMessage("This folder is empty"),
 				Style:    ui.FillRest,
 				TestID:   "finder-background-menu",
 				Children: b.backgroundMenu(),
 			}
-		}
-
-		var items core.Node
-		if b.viewMode.Get() == viewList {
-			items = b.listView()
 		} else {
-			items = core.View{
-				Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
-				OnLayout: func(bounds core.Bounds) {
-					columns := int((bounds.Size.Width - 16) / 96)
-					if columns < 1 {
-						columns = 1
-					}
-					if columns != b.columns.Get() {
-						b.columns.Set(columns)
-					}
-				},
-				Children: []core.Node{b.iconView()},
+			var items core.Node
+			if b.viewMode.Get() == viewList {
+				items = b.listView()
+			} else {
+				items = core.View{
+					Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
+					OnLayout: func(bounds core.Bounds) {
+						columns := int((bounds.Size.Width - 16) / 96)
+						if columns < 1 {
+							columns = 1
+						}
+						if columns != b.columns.Get() {
+							b.columns.Set(columns)
+						}
+					},
+					Children: []core.Node{b.iconView()},
+				}
+			}
+			inner = ui.ContextMenu{
+				Trigger:  items,
+				Style:    ui.FillRest,
+				TestID:   "finder-background-menu",
+				Children: b.backgroundMenu(),
 			}
 		}
-		return ui.ContextMenu{
-			Trigger:  items,
-			Style:    ui.FillRest,
-			TestID:   "finder-background-menu",
-			Children: b.backgroundMenu(),
+		return core.View{
+			TestID: "finder-drop-zone",
+			Style:  ui.FillRest,
+			StyleFunc: func() core.Style {
+				if b.dropTarget.Get() == currentDir {
+					return core.Style{
+						BorderWidth: 2,
+						BorderColor: colors.Accent(),
+					}
+				}
+				return core.Style{}
+			},
+			OnFileDragEnter: func() { b.dropTarget.Set(currentDir) },
+			OnFileDragLeave: func() {
+				if b.dropTarget.Get() == currentDir {
+					b.dropTarget.Set("")
+				}
+			},
+			OnFileDrop: func(uris []string) {
+				b.dropFiles(uris, currentDir, false)
+			},
+			Children: []core.Node{inner},
 		}
 	})
 }
@@ -504,7 +580,11 @@ func (b *browser) listRow(entry fileEntry) core.Node {
 	}
 	row := core.View{
 		TestID: fmt.Sprintf("finder-entry-%s", entry.name),
-		Style:  core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+		Style:  core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, CornerRadius: 4},
+		Desktop: core.DesktopViewProps{
+			DragFiles:     func() []string { return []string{entry.path} },
+			DragFilesMove: true,
+		},
 		Children: []core.Node{
 			ui.Icon(entryIcon(entry), 16, ui.Inherited),
 			core.Text{Content: entry.name, MaxLines: 1, EllipsizeMode: core.EllipsizeTail, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)})},
@@ -512,6 +592,16 @@ func (b *browser) listRow(entry fileEntry) core.Node {
 			sizeText,
 			kindText,
 		},
+	}
+	if entry.isDir {
+		row.StyleFunc = b.folderDropStyle(entry.path)
+		row.OnFileDragEnter = func() { b.dropTarget.Set(entry.path) }
+		row.OnFileDragLeave = func() {
+			if b.dropTarget.Get() == entry.path {
+				b.dropTarget.Set("")
+			}
+		}
+		row.OnFileDrop = func(uris []string) { b.dropFiles(uris, entry.path, false) }
 	}
 	return ui.ContextMenu{
 		Trigger:  row,
@@ -530,17 +620,46 @@ func (b *browser) iconRow(entry fileEntry) core.Node {
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
 			Gap:            4,
+			CornerRadius:   6,
+		},
+		Desktop: core.DesktopViewProps{
+			DragFiles:     func() []string { return []string{entry.path} },
+			DragFilesMove: true,
 		},
 		Children: []core.Node{
 			ui.Icon(entryIcon(entry), 44, ui.Inherited),
 			core.Text{Content: entry.name, MaxLines: 1, EllipsizeMode: core.EllipsizeTail, Style: ui.TypeBody.Merge(core.Style{TextAlign: core.TextAlignCenter, MinWidth: core.Pt(0)})},
 		},
 	}
+	if entry.isDir {
+		row.StyleFunc = b.folderDropStyle(entry.path)
+		row.OnFileDragEnter = func() { b.dropTarget.Set(entry.path) }
+		row.OnFileDragLeave = func() {
+			if b.dropTarget.Get() == entry.path {
+				b.dropTarget.Set("")
+			}
+		}
+		row.OnFileDrop = func(uris []string) { b.dropFiles(uris, entry.path, false) }
+	}
 	return ui.ContextMenu{
 		Trigger:  row,
 		Style:    ui.FillRest.Merge(core.Style{FlexBasis: core.Pt(0)}),
 		TestID:   fmt.Sprintf("finder-entry-menu-%s", entry.name),
 		Children: b.entryMenu(entry),
+	}
+}
+
+func (b *browser) folderDropStyle(targetDir string) func() core.Style {
+	colors := ui.ColorsOf(b.cx)
+	return func() core.Style {
+		if b.dropTarget.Get() == targetDir {
+			return core.Style{
+				Background:  ui.Alpha(colors.Accent(), 0.16),
+				BorderWidth: 1,
+				BorderColor: colors.Accent(),
+			}
+		}
+		return core.Style{}
 	}
 }
 
