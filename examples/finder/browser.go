@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,12 @@ const (
 	navigationBack
 	navigationForward
 	navigationReload
+)
+
+const (
+	maxRecentFolders = 8
+	storageKeyPinned = "finder.pinned"
+	storageKeyRecent = "finder.recent"
 )
 
 type browser struct {
@@ -53,6 +60,8 @@ type browser struct {
 	detailCancel context.CancelFunc
 	pendingPath  string
 	dropTarget   *core.Signal[string]
+	pinned       *core.Signal[[]string]
+	recent       *core.Signal[[]string]
 	terminalOpen func(string) error
 }
 
@@ -80,6 +89,8 @@ func newBrowser(cx *core.Scope, initialPath string, terminalOpen func(string) er
 		columns:      core.NewSignal(cx, 6),
 		selection:    base.NewSelection(cx, false),
 		dropTarget:   core.NewSignal(cx, ""),
+		pinned:       core.NewSignalFunc(cx, loadPathList(cx, storageKeyPinned), slices.Equal[[]string]),
+		recent:       core.NewSignalFunc(cx, loadPathList(cx, storageKeyRecent), slices.Equal[[]string]),
 		terminalOpen: terminalOpen,
 	}
 }
@@ -139,6 +150,9 @@ func (b *browser) load(input string, kind navigationKind) {
 			b.path.Set(path)
 			b.address.Set(path)
 			b.entries.Set(&entries)
+			if kind != navigationReload {
+				b.recordRecent(path)
+			}
 			b.restoreSelection()
 			b.inspectSelection()
 			if len(entries) == 1 {
@@ -512,4 +526,124 @@ func (b *browser) dropFiles(uris []string, targetDir string, copyOnly bool) {
 			b.changed()
 		})
 	}()
+}
+
+func loadPathList(cx *core.Scope, key string) []string {
+	raw, ok := cx.Storage().GetItem(key)
+	if !ok || raw == "" {
+		return nil
+	}
+	var list []string
+	if err := json.Unmarshal([]byte(raw), &list); err != nil {
+		return nil
+	}
+	return cleanPathList(list)
+}
+
+func savePathList(cx *core.Scope, key string, list []string) {
+	data, err := json.Marshal(list)
+	if err != nil {
+		return
+	}
+	_ = cx.Storage().SetItem(key, string(data))
+}
+
+func cleanPathList(list []string) []string {
+	seen := make(map[string]bool, len(list))
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		if item == "" {
+			continue
+		}
+		p := filepath.Clean(item)
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out
+}
+
+func (b *browser) isFavorite(path string) bool {
+	p := filepath.Clean(path)
+	for _, fav := range []string{
+		filepath.Clean(b.home),
+		filepath.Clean(filepath.Join(b.home, "Desktop")),
+		filepath.Clean(filepath.Join(b.home, "Documents")),
+		filepath.Clean(filepath.Join(b.home, "Downloads")),
+	} {
+		if p == fav {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *browser) isPinned(path string) bool {
+	return slices.Contains(b.pinned.Get(), filepath.Clean(path))
+}
+
+func (b *browser) pinFolder(path string) {
+	p := filepath.Clean(path)
+	if p == "" || b.isPinned(p) {
+		return
+	}
+	next := append(slices.Clone(b.pinned.Get()), p)
+	b.pinned.Set(next)
+	savePathList(b.cx, storageKeyPinned, next)
+	b.status.Set("Pinned " + filepath.Base(p))
+	b.changed()
+}
+
+func (b *browser) unpinFolder(path string) {
+	p := filepath.Clean(path)
+	current := b.pinned.Get()
+	if !slices.Contains(current, p) {
+		return
+	}
+	next := slices.DeleteFunc(slices.Clone(current), func(item string) bool { return item == p })
+	b.pinned.Set(next)
+	savePathList(b.cx, storageKeyPinned, next)
+	b.status.Set("Unpinned " + filepath.Base(p))
+	b.changed()
+}
+
+func (b *browser) togglePin(path string) {
+	if b.isPinned(path) {
+		b.unpinFolder(path)
+		return
+	}
+	b.pinFolder(path)
+}
+
+func (b *browser) recordRecent(path string) {
+	p := filepath.Clean(path)
+	if p == "" || b.isFavorite(p) {
+		return
+	}
+	current := b.recent.Get()
+	next := make([]string, 0, min(len(current)+1, maxRecentFolders))
+	next = append(next, p)
+	for _, item := range current {
+		if item == p {
+			continue
+		}
+		next = append(next, item)
+		if len(next) >= maxRecentFolders {
+			break
+		}
+	}
+	b.recent.Set(next)
+	savePathList(b.cx, storageKeyRecent, next)
+}
+
+func (b *browser) clearRecent() {
+	if len(b.recent.Get()) == 0 {
+		return
+	}
+	b.recent.Set(nil)
+	savePathList(b.cx, storageKeyRecent, nil)
+	b.status.Set("Cleared recent folders")
+	b.changed()
 }

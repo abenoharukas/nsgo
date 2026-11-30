@@ -237,7 +237,13 @@ func TestFinderDetailPanel(t *testing.T) {
 		t.Fatal("Image Info should not appear for a text file")
 	}
 
-	// Select PNG image and verify Image Info section and dimensions.
+	// Select PNG image and verify Image Info section, thumbnail, and dimensions.
+	if views := app.Query("id:finder-thumb-banner.png"); len(views) != 1 {
+		t.Fatalf("expected 1 thumbnail view for banner.png, got %d", len(views))
+	}
+	if views := app.Query("id:finder-thumb-notes.txt"); len(views) != 0 {
+		t.Fatalf("expected 0 thumbnail views for notes.txt, got %d", len(views))
+	}
 	app.Press("id:finder-entry-banner.png")
 	app.WaitUntil(2*time.Second, func() bool {
 		dims := app.Query("id:finder-detail-dimensions")
@@ -385,9 +391,13 @@ func TestFinderWorkflow(t *testing.T) {
 	app.WaitFor("id:finder-entry-hello.txt", time.Second)
 
 	app.Clear("id:finder-address")
-	app.Type("id:finder-address", root)
+	app.Type("id:finder-address", "  "+root+"\t ")
 	app.Submit("id:finder-address")
 	app.WaitFor("id:finder-entry-Project Files", time.Second)
+	app.WaitUntil(time.Second, func() bool {
+		views := app.Query("id:finder-address")
+		return len(views) == 1 && views[0].Text == root
+	})
 	app.Press("id:finder-new-folder")
 	app.WaitFor("id:finder-entry-untitled folder", time.Second)
 	newFolderPath := filepath.Join(root, "untitled folder")
@@ -491,4 +501,63 @@ func TestFinderDragAndDrop(t *testing.T) {
 	// Dropping an external file onto the folder background imports it into the current folder.
 	app.DropFiles("id:finder-drop-zone", "file://"+objPath)
 	app.WaitFor("id:finder-entry-scene.obj", 2*time.Second)
+}
+
+func TestFinderPinnedAndRecentSidebar(t *testing.T) {
+	root := t.TempDir()
+	workspace := filepath.Join(root, "Workspace")
+	assets := filepath.Join(root, "Assets")
+	for _, dir := range []string{workspace, assets} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(workspace, "main.go"), []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.WaitFor("id:finder-entry-Workspace", time.Second)
+	app.WaitFor("id:sidebar-section-pinned", time.Second)
+	app.WaitFor("id:sidebar-section-recent", time.Second)
+
+	// Navigating into a non-favorite folder records it in Recent.
+	app.DoublePress("id:finder-entry-Workspace")
+	app.WaitFor("id:finder-entry-main.go", time.Second)
+	app.WaitFor("id:sidebar-recent-Workspace", time.Second)
+
+	// Clicking Clear removes all recent entries.
+	app.Press("id:sidebar-recent-clear")
+	app.WaitUntil(time.Second, func() bool {
+		return len(app.Query("id:sidebar-recent-Workspace")) == 0
+	})
+
+	// Return to root and pin Assets via folder context menu.
+	app.Press("id:finder-up")
+	app.WaitFor("id:finder-entry-Assets", time.Second)
+	app.RightClick("id:finder-entry-Assets")
+	app.WaitFor("text:Pin to Sidebar", time.Second)
+	app.Press("text:Pin to Sidebar")
+	app.WaitFor("id:sidebar-pinned-Assets", time.Second)
+
+	// Verify pinned folder persisted in storage.
+	rawPinned, ok := app.Storage().GetItem(storageKeyPinned)
+	if !ok || !strings.Contains(rawPinned, assets) {
+		t.Fatalf("stored pinned = %q (ok=%v), want path %q", rawPinned, ok, assets)
+	}
+
+	// Unpinning removes it from the Pinned section.
+	app.RightClick("id:finder-entry-Assets")
+	app.WaitFor("text:Unpin from Sidebar", time.Second)
+	app.Press("text:Unpin from Sidebar")
+	app.WaitUntil(time.Second, func() bool {
+		return len(app.Query("id:sidebar-pinned-Assets")) == 0
+	})
 }

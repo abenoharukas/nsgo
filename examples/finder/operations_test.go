@@ -24,6 +24,11 @@ func TestNormalizePath(t *testing.T) {
 		{name: "home child", input: "~/Documents", base: "/tmp", want: filepath.Join(home, "Documents")},
 		{name: "relative", input: "Projects/nsgo", base: home, want: filepath.Join(home, "Projects", "nsgo")},
 		{name: "clean", input: "/tmp/a/../b", base: home, want: "/tmp/b"},
+		{name: "trim abs", input: "  \t/tmp/a/../b \n ", base: home, want: "/tmp/b"},
+		{name: "trim home", input: "  ~  ", base: "/tmp", want: home},
+		{name: "trim home child", input: "  ~/Documents\t ", base: "/tmp", want: filepath.Join(home, "Documents")},
+		{name: "trim relative", input: "  Projects/nsgo  ", base: home, want: filepath.Join(home, "Projects", "nsgo")},
+		{name: "trim empty", input: "   ", base: home, want: home},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

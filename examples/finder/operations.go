@@ -58,6 +58,7 @@ type fileEntry struct {
 }
 
 func normalizePath(input, base string) (string, error) {
+	input = strings.TrimSpace(input)
 	if input == "~" || strings.HasPrefix(input, "~/") {
 		home, err := os.UserHomeDir()
 		if err != nil {

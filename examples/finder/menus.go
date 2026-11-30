@@ -189,6 +189,19 @@ func applicationMenu(b *browser) []desktop.MenuItem {
 				},
 				{Separator: true},
 				{
+					Label: func() string {
+						if b.isPinned(b.path.Get()) {
+							return "Unpin Current Folder"
+						}
+						return "Pin Current Folder"
+					}(),
+					Shortcut: "mod+alt+p",
+					When:     core.MenuNotEditing,
+					Disabled: busy,
+					OnSelect: func() { b.togglePin(b.path.Get()) },
+				},
+				{Separator: true},
+				{
 					Label:    "Open Terminal",
 					Shortcut: "mod+alt+t",
 					When:     core.MenuNotEditing,
