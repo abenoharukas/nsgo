@@ -173,14 +173,102 @@ func (b *browser) toolbar() core.Node {
 				TestID:      "finder-address",
 			},
 			ui.ToolbarSeparator{},
-			ui.IconButton{
-				Icon:     lucide.PanelRight,
-				Label:    "Toggle details",
-				Size:     28,
-				Selected: b.detailOpen.Get,
-				OnPress:  b.toggleDetail,
-				TestID:   "finder-toggle-detail",
+			b.sortMenu(),
+			ui.ToolbarSeparator{},
+			ui.ToolbarGroup{
+				Label: "View",
+				Children: []core.Node{
+					ui.IconButton{
+						Icon:     lucide.LayoutGrid,
+						Label:    "Icon view",
+						Size:     28,
+						Selected: func() bool { return b.viewMode.Get() == viewIcons },
+						OnPress:  b.showIcons,
+						TestID:   "finder-icons",
+					},
+					ui.IconButton{
+						Icon:     lucide.List,
+						Label:    "List view",
+						Size:     28,
+						Selected: func() bool { return b.viewMode.Get() == viewList },
+						OnPress:  b.showList,
+						TestID:   "finder-list-view",
+					},
+					ui.IconButton{
+						Icon:     lucide.PanelRight,
+						Label:    "Toggle details",
+						Size:     28,
+						Selected: b.detailOpen.Get,
+						OnPress:  b.toggleDetail,
+						TestID:   "finder-toggle-detail",
+					},
+				},
 			},
+		},
+	}
+}
+
+func (b *browser) sortMenu() core.Node {
+	return ui.Menu{
+		Label:     "Sort items",
+		Placement: core.PlaceBottom,
+		Align:     core.AlignEnd,
+		TestID:    "finder-sort",
+		Trigger: ui.Button{
+			Variant:  ui.ButtonGhost,
+			Icon:     lucide.ArrowUpDown,
+			TextFunc: func() string { return b.sortField.Get().label() },
+			Label:    "Sort by",
+		},
+		Children: b.sortMenuItems(""),
+	}
+}
+
+func (b *browser) sortMenuItems(prefix string) []core.Node {
+	id := func(name string) string {
+		if prefix == "" {
+			return "sort-" + name
+		}
+		return prefix + "-sort-" + name
+	}
+	return []core.Node{
+		ui.MenuLabel{Text: "Sort By"},
+		ui.MenuItem{
+			Text:     "Name",
+			Checked:  func() bool { return b.sortField.Get() == sortByName },
+			OnSelect: func() { b.setSort(sortByName) },
+			TestID:   id("name"),
+		},
+		ui.MenuItem{
+			Text:     "Kind",
+			Checked:  func() bool { return b.sortField.Get() == sortByKind },
+			OnSelect: func() { b.setSort(sortByKind) },
+			TestID:   id("kind"),
+		},
+		ui.MenuItem{
+			Text:     "Date Modified",
+			Checked:  func() bool { return b.sortField.Get() == sortByModified },
+			OnSelect: func() { b.setSort(sortByModified) },
+			TestID:   id("modified"),
+		},
+		ui.MenuItem{
+			Text:     "Size",
+			Checked:  func() bool { return b.sortField.Get() == sortBySize },
+			OnSelect: func() { b.setSort(sortBySize) },
+			TestID:   id("size"),
+		},
+		ui.MenuSeparator{},
+		ui.MenuItem{
+			Text:     "Ascending",
+			Checked:  func() bool { return b.sortAsc.Get() },
+			OnSelect: func() { b.setSortDirection(true) },
+			TestID:   id("asc"),
+		},
+		ui.MenuItem{
+			Text:     "Descending",
+			Checked:  func() bool { return !b.sortAsc.Get() },
+			OnSelect: func() { b.setSortDirection(false) },
+			TestID:   id("desc"),
 		},
 	}
 }
@@ -203,18 +291,23 @@ func (b *browser) content() core.Node {
 			}
 		}
 
-		items := core.View{
-			Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
-			OnLayout: func(bounds core.Bounds) {
-				columns := int((bounds.Size.Width - 16) / 96)
-				if columns < 1 {
-					columns = 1
-				}
-				if columns != b.columns.Get() {
-					b.columns.Set(columns)
-				}
-			},
-			Children: []core.Node{b.iconView()},
+		var items core.Node
+		if b.viewMode.Get() == viewList {
+			items = b.listView()
+		} else {
+			items = core.View{
+				Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
+				OnLayout: func(bounds core.Bounds) {
+					columns := int((bounds.Size.Width - 16) / 96)
+					if columns < 1 {
+						columns = 1
+					}
+					if columns != b.columns.Get() {
+						b.columns.Set(columns)
+					}
+				},
+				Children: []core.Node{b.iconView()},
+			}
 		}
 		return ui.ContextMenu{
 			Trigger:  items,
@@ -223,6 +316,122 @@ func (b *browser) content() core.Node {
 			Children: b.backgroundMenu(),
 		}
 	})
+}
+
+func (b *browser) listView() core.Node {
+	return core.View{
+		Style: ui.FillRest,
+		Children: []core.Node{
+			b.listHeader(),
+			ui.List{
+				Count:             func() int { return len(b.currentEntries()) },
+				Key:               func(i int) any { return b.currentEntries()[i].path },
+				Selection:         b.selection,
+				OnSelectionChange: b.selectionChanged,
+				Columns:           1,
+				EstimatedSize:     30,
+				Label:             "Files",
+				TestID:            "finder-list",
+				Style:             core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
+				ListStyle:         core.Style{Padding: core.All(4)},
+				RowStyle: core.Style{
+					Height:     core.Pt(28),
+					Padding:    core.Symmetric(4, 8),
+					Direction:  core.Row,
+					AlignItems: core.AlignCenter,
+					Gap:        8,
+				},
+				OnActivate: func(i int) {
+					entries := b.currentEntries()
+					if i >= 0 && i < len(entries) {
+						b.activate(entries[i])
+					}
+				},
+				RowLabel: func(i int) string { return b.currentEntries()[i].name },
+				Row: func(_ *core.Scope, row core.ListRow) core.Node {
+					return core.Dynamic(func(*core.Scope) core.Node {
+						i := row.Index()
+						entries := b.currentEntries()
+						if i < 0 || i >= len(entries) {
+							return nil
+						}
+						return b.listRow(entries[i])
+					})
+				},
+			},
+		},
+	}
+}
+
+func (b *browser) listHeader() core.Node {
+	colors := ui.ColorsOf(b.cx)
+	return core.View{
+		TestID: "finder-list-header",
+		Style: core.Style{
+			Height:     core.Pt(28),
+			Padding:    core.Symmetric(0, 12),
+			Direction:  core.Row,
+			AlignItems: core.AlignCenter,
+			Gap:        8,
+			Borders:    core.Edges{Bottom: 1},
+		},
+		StyleFunc: func() core.Style {
+			return core.Style{
+				Background:  colors.Surface(),
+				BorderColor: colors.Border(),
+			}
+		},
+		Children: []core.Node{
+			b.sortColumnHeader("Name", sortByName, core.Style{FlexGrow: 1, MinWidth: core.Pt(0)}, false, "finder-col-name"),
+			b.sortColumnHeader("Date Modified", sortByModified, core.Style{Width: core.Pt(128)}, false, "finder-col-modified"),
+			b.sortColumnHeader("Size", sortBySize, core.Style{Width: core.Pt(76)}, true, "finder-col-size"),
+			b.sortColumnHeader("Kind", sortByKind, core.Style{Width: core.Pt(116)}, false, "finder-col-kind"),
+		},
+	}
+}
+
+func (b *browser) sortColumnHeader(title string, field sortField, colStyle core.Style, alignEnd bool, testID string) core.Node {
+	colors := ui.ColorsOf(b.cx)
+	justify := core.JustifyStart
+	if alignEnd {
+		justify = core.JustifyEnd
+	}
+	return core.View{
+		TestID:  testID,
+		Label:   "Sort by " + title,
+		OnPress: func(core.PressEvent) { b.setSort(field) },
+		Style: colStyle.Merge(core.Style{
+			Height:         core.Pct(100),
+			Direction:      core.Row,
+			AlignItems:     core.AlignCenter,
+			JustifyContent: justify,
+			Gap:            4,
+		}),
+		Children: []core.Node{
+			core.Text{
+				Content:  title,
+				MaxLines: 1,
+				Style:    ui.TypeCaption.Merge(core.Style{FontWeight: ui.Medium}),
+				StyleFunc: func() core.Style {
+					if b.sortField.Get() == field {
+						return core.Style{Color: colors.Text()}
+					}
+					return core.Style{Color: colors.Muted()}
+				},
+			},
+			core.Show{
+				When: func() bool { return b.sortField.Get() == field },
+				Then: func(*core.Scope) core.Node {
+					return ui.IconOf(func() *core.SVG {
+						if b.sortAsc.Get() {
+							return lucide.ArrowUp()
+						}
+						return lucide.ArrowDown()
+					}, 12, colors.Muted)
+				},
+			},
+		},
+	}
 }
 
 func (b *browser) iconView() core.Node {
@@ -266,6 +475,50 @@ func (b *browser) iconView() core.Node {
 			},
 		}
 	})
+}
+
+func (b *browser) listRow(entry fileEntry) core.Node {
+	colors := ui.ColorsOf(b.cx)
+	size := "—"
+	if !entry.isDir {
+		size = formatBytes(entry.size)
+	}
+	sizeText := ui.Tabular(core.Text{
+		Content:   size,
+		MaxLines:  1,
+		Style:     ui.TypeCaption.Merge(core.Style{Width: core.Pt(76), TextAlign: core.TextAlignRight}),
+		StyleFunc: ui.Colored(colors.Muted),
+	})
+	modText := ui.Tabular(core.Text{
+		Content:   entry.modTime.Format("Jan 2, 2006 15:04"),
+		MaxLines:  1,
+		Style:     ui.TypeCaption.Merge(core.Style{Width: core.Pt(128)}),
+		StyleFunc: ui.Colored(colors.Muted),
+	})
+	kindText := core.Text{
+		Content:       entry.kind,
+		MaxLines:      1,
+		EllipsizeMode: core.EllipsizeTail,
+		Style:         ui.TypeCaption.Merge(core.Style{Width: core.Pt(116)}),
+		StyleFunc:     ui.Colored(colors.Muted),
+	}
+	row := core.View{
+		TestID: fmt.Sprintf("finder-entry-%s", entry.name),
+		Style:  core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+		Children: []core.Node{
+			ui.Icon(entryIcon(entry), 16, ui.Inherited),
+			core.Text{Content: entry.name, MaxLines: 1, EllipsizeMode: core.EllipsizeTail, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)})},
+			modText,
+			sizeText,
+			kindText,
+		},
+	}
+	return ui.ContextMenu{
+		Trigger:  row,
+		Style:    ui.FillRest.Merge(core.Style{FlexBasis: core.Pt(0)}),
+		TestID:   fmt.Sprintf("finder-entry-menu-%s", entry.name),
+		Children: b.entryMenu(entry),
+	}
 }
 
 func (b *browser) iconRow(entry fileEntry) core.Node {
@@ -557,19 +810,43 @@ func (b *browser) backgroundMenu() []core.Node {
 	return []core.Node{
 		ui.MenuItem{Text: "New Folder", Shortcut: "mod+shift+n", Disabled: func() bool { return b.loading.Get() || b.loadError.Get() != nil }, OnSelect: b.newFolder, TestID: "menu-new-folder"},
 		ui.MenuSeparator{},
+		ui.Submenu{
+			Text:     "Sort By",
+			Back:     "Back",
+			Children: b.sortMenuItems("ctx"),
+			TestID:   "menu-sort-by",
+		},
+		ui.MenuSeparator{},
 		ui.MenuItem{Text: "Copy Path", Shortcut: "mod+alt+c", OnSelect: b.copyPath, TestID: "menu-copy-path"},
 		ui.MenuItem{Text: "Open Terminal", Shortcut: "mod+alt+t", Disabled: func() bool { return b.loading.Get() || b.loadError.Get() != nil }, OnSelect: func() { b.openTerminal(b.path.Get()) }, TestID: "menu-terminal"},
 	}
 }
 
 func (b *browser) statusBar() core.Node {
+	colors := ui.ColorsOf(b.cx)
 	return core.View{
 		Style: core.Style{
-			Height:  core.Pt(26),
-			Padding: core.Symmetric(0, 12),
+			Height:     core.Pt(26),
+			Padding:    core.Symmetric(0, 12),
+			Direction:  core.Row,
+			AlignItems: core.AlignCenter,
+			Gap:        12,
 		},
 		Children: []core.Node{
 			core.Text{ContentFunc: b.status.Get, MaxLines: 1, Style: ui.TypeBody.Merge(core.Style{FlexGrow: 1, MinWidth: core.Pt(0)})},
+			core.Text{
+				ContentFunc: func() string {
+					dir := "↑"
+					if !b.sortAsc.Get() {
+						dir = "↓"
+					}
+					return fmt.Sprintf("Sorted by %s %s", b.sortField.Get().label(), dir)
+				},
+				MaxLines:  1,
+				Style:     ui.TypeCaption,
+				StyleFunc: ui.Colored(colors.Muted),
+				TestID:    "finder-sort-status",
+			},
 		},
 	}
 }

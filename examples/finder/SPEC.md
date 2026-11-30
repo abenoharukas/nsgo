@@ -4,7 +4,7 @@
 
 Build a standalone macOS file manager that makes everyday path work faster than Finder: browse real directories, enter a path directly, create folders, compress and extract ZIP archives, copy paths, open items, and open Terminal at a folder. The first release favors a small, reliable feature set over feature parity.
 
-The app lives in `examples/finder` and uses NSGo's public APIs. It starts at the user's home directory and presents a familiar macOS window with a sidebar, toolbar, editable address field, icon grid view, and a right-hand details inspector panel.
+The app lives in `examples/finder` and uses NSGo's public APIs. It starts at the user's home directory and presents a familiar macOS window with a sidebar, toolbar, editable address field, icon grid and list views with sorting, and a right-hand details inspector panel.
 
 ## Commands
 
@@ -25,7 +25,7 @@ examples/finder/
   main.go           Process entry point
   app.go            Application/window lifecycle
   browser.go        Directory state, selection, loading, and actions
-  view.go           Sidebar, toolbar, icon grid, detail panel, and context menus
+  view.go           Sidebar, toolbar, icon grid/list views, sorting controls, detail panel, and context menus
   metadata.go       File, folder, and image metadata inspection
   history.go        Back/forward folder history
   operations.go     Path normalization and filesystem operations
@@ -109,7 +109,8 @@ func normalizePath(input, base string) (string, error) {
 - Unzip extracts the selected ZIP into a uniquely named sibling folder and selects it, without overwriting existing items or adding a redundant folder layer.
 - Copy Path writes the selected item's absolute path, or the current folder path when nothing is selected, to the clipboard.
 - Open Terminal launches Terminal.app at the selected folder, or the current folder when nothing is selected.
-- Files and folders render in a responsive grid icon view.
+- Icon grid and list views show the same directory contents and preserve selection across switches.
+- Items sort by Name, Kind, Date Modified, or Size (ascending/descending) via toolbar menu, list column headers, context menu, and View menu.
 - The right-hand detail panel shows file/folder metadata (size, path, timestamps, permissions, and async folder size) and image preview + image metadata when an image is selected.
 - Core actions are available from the toolbar, context menu, and keyboard shortcuts.
 - Unit/UI tests and the macOS check pass.

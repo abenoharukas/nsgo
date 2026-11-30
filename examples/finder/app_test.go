@@ -90,6 +90,103 @@ func near(a, b float32) bool {
 	return difference >= -0.5 && difference <= 0.5
 }
 
+func TestFinderViewModesAndSorting(t *testing.T) {
+	root := t.TempDir()
+	t0 := time.Date(2026, 5, 1, 9, 0, 0, 0, time.UTC)
+
+	files := []struct {
+		name    string
+		content string
+		modTime time.Time
+	}{
+		{name: "charlie.png", content: "12", modTime: t0.Add(1 * time.Hour)},
+		{name: "alpha.txt", content: "1234567890", modTime: t0.Add(2 * time.Hour)},
+		{name: "bravo.go", content: "1234", modTime: t0.Add(3 * time.Hour)},
+	}
+	for _, f := range files {
+		p := filepath.Join(root, f.name)
+		if err := os.WriteFile(p, []byte(f.content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(p, f.modTime, f.modTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	// Default is Grid view sorted by Name ascending: alpha.txt -> bravo.go -> charlie.png
+	app.WaitFor("id:finder-grid", time.Second)
+	assertVerticalOrGridOrder := func(want []string) {
+		t.Helper()
+		app.Settle()
+		for i := 0; i < len(want)-1; i++ {
+			a := app.Query("id:finder-entry-" + want[i])
+			b := app.Query("id:finder-entry-" + want[i+1])
+			if len(a) != 1 || len(b) != 1 {
+				t.Fatalf("missing entries for %q or %q", want[i], want[i+1])
+			}
+			ax, ay := viewPosition(a[0])
+			bx, by := viewPosition(b[0])
+			if by < ay-0.5 || (near(ay, by) && bx <= ax) {
+				t.Fatalf("order violation: %s (%v,%v) should come before %s (%v,%v)", want[i], ax, ay, want[i+1], bx, by)
+			}
+		}
+	}
+	assertVerticalOrGridOrder([]string{"alpha.txt", "bravo.go", "charlie.png"})
+
+	// Switch to List view and verify list header + column sorting
+	app.Press("id:finder-list-view")
+	app.WaitFor("id:finder-list", time.Second)
+	app.WaitFor("id:finder-list-header", time.Second)
+	assertVerticalOrGridOrder([]string{"alpha.txt", "bravo.go", "charlie.png"})
+
+	// Click Kind column header: Go Source (bravo.go) -> Plain Text (alpha.txt) -> PNG Image (charlie.png)
+	app.Press("id:finder-col-kind")
+	app.WaitUntil(time.Second, func() bool {
+		st := app.Query("id:finder-sort-status")
+		return len(st) == 1 && strings.Contains(st[0].Text, "Kind ↑")
+	})
+	assertVerticalOrGridOrder([]string{"bravo.go", "alpha.txt", "charlie.png"})
+
+	// Click Date Modified column header (default descending: newest first): bravo.go -> alpha.txt -> charlie.png
+	app.Press("id:finder-col-modified")
+	app.WaitUntil(time.Second, func() bool {
+		st := app.Query("id:finder-sort-status")
+		return len(st) == 1 && strings.Contains(st[0].Text, "Date Modified ↓")
+	})
+	assertVerticalOrGridOrder([]string{"bravo.go", "alpha.txt", "charlie.png"})
+
+	// Click Date Modified again to toggle ascending (oldest first): charlie.png -> alpha.txt -> bravo.go
+	app.Press("id:finder-col-modified")
+	app.WaitUntil(time.Second, func() bool {
+		st := app.Query("id:finder-sort-status")
+		return len(st) == 1 && strings.Contains(st[0].Text, "Date Modified ↑")
+	})
+	assertVerticalOrGridOrder([]string{"charlie.png", "alpha.txt", "bravo.go"})
+
+	// Use toolbar Sort menu to sort by Size (default descending: largest first): alpha.txt -> bravo.go -> charlie.png
+	app.Press("id:finder-sort")
+	app.WaitFor("id:sort-size", time.Second)
+	app.Press("id:sort-size")
+	app.WaitUntil(time.Second, func() bool {
+		st := app.Query("id:finder-sort-status")
+		return len(st) == 1 && strings.Contains(st[0].Text, "Size ↓")
+	})
+	assertVerticalOrGridOrder([]string{"alpha.txt", "bravo.go", "charlie.png"})
+
+	// Switch back to Grid view and verify sort order persists
+	app.Press("id:finder-icons")
+	app.WaitFor("id:finder-grid", time.Second)
+	assertVerticalOrGridOrder([]string{"alpha.txt", "bravo.go", "charlie.png"})
+}
+
 func TestFinderDetailPanel(t *testing.T) {
 	root := t.TempDir()
 	folder := filepath.Join(root, "Assets")
@@ -122,8 +219,8 @@ func TestFinderDetailPanel(t *testing.T) {
 	app.WaitUntil(2*time.Second, func() bool {
 		names := app.Query("id:finder-detail-name")
 		sizes := app.Query("id:finder-detail-size")
-		return len(names) == 1 && names[0].Props.Text == "Assets" &&
-			len(sizes) == 1 && strings.Contains(sizes[0].Props.Text, "10 B") && strings.Contains(sizes[0].Props.Text, "1 item")
+		return len(names) == 1 && names[0].Text == "Assets" &&
+			len(sizes) == 1 && strings.Contains(sizes[0].Text, "10 B") && strings.Contains(sizes[0].Text, "1 item")
 	})
 
 	// Select regular file and verify size & path.
@@ -132,9 +229,9 @@ func TestFinderDetailPanel(t *testing.T) {
 		names := app.Query("id:finder-detail-name")
 		sizes := app.Query("id:finder-detail-size")
 		paths := app.Query("id:finder-detail-path")
-		return len(names) == 1 && names[0].Props.Text == "notes.txt" &&
-			len(sizes) == 1 && sizes[0].Props.Text == "12 B" &&
-			len(paths) == 1 && paths[0].Props.Text == notePath
+		return len(names) == 1 && names[0].Text == "notes.txt" &&
+			len(sizes) == 1 && sizes[0].Text == "12 B" &&
+			len(paths) == 1 && paths[0].Text == notePath
 	})
 	if views := app.Query("id:finder-detail-image-info"); len(views) != 0 {
 		t.Fatal("Image Info should not appear for a text file")
@@ -145,8 +242,8 @@ func TestFinderDetailPanel(t *testing.T) {
 	app.WaitUntil(2*time.Second, func() bool {
 		dims := app.Query("id:finder-detail-dimensions")
 		formats := app.Query("id:finder-detail-format")
-		return len(dims) == 1 && dims[0].Props.Text == "64 × 48 px" &&
-			len(formats) == 1 && formats[0].Props.Text == "PNG"
+		return len(dims) == 1 && dims[0].Text == "64 × 48 px" &&
+			len(formats) == 1 && formats[0].Text == "PNG"
 	})
 	if views := app.Query("id:finder-detail-image"); len(views) != 1 {
 		t.Fatalf("expected 1 preview image view, got %d", len(views))
@@ -327,6 +424,11 @@ func TestFinderWorkflow(t *testing.T) {
 	app.WaitFor("text:Open Terminal", time.Second)
 	app.Press("text:Open Terminal")
 	waitTerminal(root)
+
+	app.Press("id:finder-list-view")
+	app.WaitFor("id:finder-list", time.Second)
+	app.Press("id:finder-icons")
+	app.WaitFor("id:finder-grid", time.Second)
 
 	app.Clear("id:finder-address")
 	app.Type("id:finder-address", filepath.Join(root, "Empty"))

@@ -5,7 +5,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 )
 
 func TestNormalizePath(t *testing.T) {
@@ -82,6 +84,60 @@ func TestReadDirectorySortsFoldersFirst(t *testing.T) {
 		if entry.name != want[i] {
 			t.Fatalf("entry %d = %q, want %q", i, entry.name, want[i])
 		}
+	}
+}
+
+func TestSortEntriesModes(t *testing.T) {
+	t0 := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	base := []fileEntry{
+		{name: "zebra.png", kind: "PNG Image", size: 200, modTime: t0.Add(1 * time.Hour)},
+		{name: "alpha.go", kind: "Go Source", size: 900, modTime: t0.Add(3 * time.Hour)},
+		{name: "docs", kind: "Folder", isDir: true, modTime: t0.Add(2 * time.Hour)},
+		{name: "archive.zip", kind: "ZIP Archive", size: 50, modTime: t0.Add(4 * time.Hour)},
+		{name: "assets", kind: "Folder", isDir: true, modTime: t0.Add(5 * time.Hour)},
+	}
+
+	names := func(items []fileEntry) []string {
+		out := make([]string, len(items))
+		for i, e := range items {
+			out[i] = e.name
+		}
+		return out
+	}
+
+	// Name ascending
+	got := slices.Clone(base)
+	sortEntries(got, sortByName, true)
+	if want := []string{"assets", "docs", "alpha.go", "archive.zip", "zebra.png"}; !slices.Equal(names(got), want) {
+		t.Fatalf("sortByName asc = %v, want %v", names(got), want)
+	}
+
+	// Name descending (folders still ahead of files)
+	got = slices.Clone(base)
+	sortEntries(got, sortByName, false)
+	if want := []string{"docs", "assets", "zebra.png", "archive.zip", "alpha.go"}; !slices.Equal(names(got), want) {
+		t.Fatalf("sortByName desc = %v, want %v", names(got), want)
+	}
+
+	// Kind ascending: Go Source < PNG Image < ZIP Archive
+	got = slices.Clone(base)
+	sortEntries(got, sortByKind, true)
+	if want := []string{"assets", "docs", "alpha.go", "zebra.png", "archive.zip"}; !slices.Equal(names(got), want) {
+		t.Fatalf("sortByKind asc = %v, want %v", names(got), want)
+	}
+
+	// Date Modified descending (newest first)
+	got = slices.Clone(base)
+	sortEntries(got, sortByModified, false)
+	if want := []string{"assets", "docs", "archive.zip", "alpha.go", "zebra.png"}; !slices.Equal(names(got), want) {
+		t.Fatalf("sortByModified desc = %v, want %v", names(got), want)
+	}
+
+	// Size descending (largest file first; folders tie-break by name)
+	got = slices.Clone(base)
+	sortEntries(got, sortBySize, false)
+	if want := []string{"assets", "docs", "alpha.go", "zebra.png", "archive.zip"}; !slices.Equal(names(got), want) {
+		t.Fatalf("sortBySize desc = %v, want %v", names(got), want)
 	}
 }
 

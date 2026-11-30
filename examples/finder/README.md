@@ -21,7 +21,7 @@ go tool nsgo build ./examples/finder
 - Home, Desktop, Documents, and Downloads shortcuts
 - Back, forward, and parent-folder navigation
 - Editable address field with `~` expansion
-- Grid icon view with file-type icons
+- Grid icon view and sortable multi-column list view (`⌘1` / `⌘2`), with sorting by Name, Kind, Date Modified, and Size (ascending/descending)
 - Right-hand details panel showing file/folder metadata (size, path, timestamps, permissions, recursive folder size) and image info (preview, dimensions, format, color profile, resolution)
 - Open files and folders
 - New Folder with collision-safe names

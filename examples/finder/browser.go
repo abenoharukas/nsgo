@@ -6,9 +6,17 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+)
+
+type viewMode int
+
+const (
+	viewIcons viewMode = iota
+	viewList
 )
 
 type navigationKind int
@@ -26,6 +34,9 @@ type browser struct {
 	path         *core.Signal[string]
 	address      *core.Signal[string]
 	entries      *core.Signal[*[]fileEntry]
+	viewMode     *core.Signal[viewMode]
+	sortField    *core.Signal[sortField]
+	sortAsc      *core.Signal[bool]
 	loading      *core.Signal[bool]
 	loadError    *core.Signal[error]
 	status       *core.Signal[string]
@@ -54,6 +65,9 @@ func newBrowser(cx *core.Scope, initialPath string, terminalOpen func(string) er
 		path:         core.NewSignal(cx, initialPath),
 		address:      core.NewSignal(cx, initialPath),
 		entries:      core.NewSignal(cx, &entries),
+		viewMode:     core.NewSignal(cx, viewIcons),
+		sortField:    core.NewSignal(cx, sortByName),
+		sortAsc:      core.NewSignal(cx, true),
 		loading:      core.NewSignal(cx, false),
 		loadError:    core.NewSignal(cx, error(nil)),
 		status:       core.NewSignal(cx, ""),
@@ -118,6 +132,7 @@ func (b *browser) load(input string, kind navigationKind) {
 				b.history.forward()
 			}
 
+			sortEntries(entries, b.sortField.Get(), b.sortAsc.Get())
 			b.path.Set(path)
 			b.address.Set(path)
 			b.entries.Set(&entries)
@@ -131,6 +146,42 @@ func (b *browser) load(input string, kind navigationKind) {
 			b.changed()
 		})
 	}()
+}
+
+func (b *browser) setSort(field sortField) {
+	if b.sortField.Get() == field {
+		b.sortAsc.Set(!b.sortAsc.Get())
+	} else {
+		b.sortField.Set(field)
+		b.sortAsc.Set(field.defaultAsc())
+	}
+	b.resort()
+	b.changed()
+}
+
+func (b *browser) toggleSortDirection() {
+	b.sortAsc.Set(!b.sortAsc.Get())
+	b.resort()
+	b.changed()
+}
+
+func (b *browser) setSortDirection(asc bool) {
+	if b.sortAsc.Get() == asc {
+		return
+	}
+	b.sortAsc.Set(asc)
+	b.resort()
+	b.changed()
+}
+
+func (b *browser) resort() {
+	current := b.currentEntries()
+	if len(current) == 0 {
+		return
+	}
+	next := slices.Clone(current)
+	sortEntries(next, b.sortField.Get(), b.sortAsc.Get())
+	b.entries.Set(&next)
 }
 
 func (b *browser) inspectSelection() {
@@ -378,6 +429,16 @@ func (b *browser) goUp() {
 	if parent != b.path.Get() {
 		b.navigate(parent)
 	}
+}
+
+func (b *browser) showIcons() {
+	b.viewMode.Set(viewIcons)
+	b.changed()
+}
+
+func (b *browser) showList() {
+	b.viewMode.Set(viewList)
+	b.changed()
 }
 
 func (b *browser) toggleSidebar() {

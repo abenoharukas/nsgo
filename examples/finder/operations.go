@@ -14,9 +14,41 @@ import (
 	"time"
 )
 
+type sortField int
+
+const (
+	sortByName sortField = iota
+	sortByKind
+	sortByModified
+	sortBySize
+)
+
+func (f sortField) label() string {
+	switch f {
+	case sortByKind:
+		return "Kind"
+	case sortByModified:
+		return "Date Modified"
+	case sortBySize:
+		return "Size"
+	default:
+		return "Name"
+	}
+}
+
+func (f sortField) defaultAsc() bool {
+	switch f {
+	case sortByModified, sortBySize:
+		return false
+	default:
+		return true
+	}
+}
+
 type fileEntry struct {
 	name      string
 	path      string
+	kind      string
 	isDir     bool
 	isSymlink bool
 	size      int64
@@ -83,27 +115,89 @@ func readDirectory(path string) ([]fileEntry, error) {
 				isDir = target.IsDir()
 			}
 		}
+		name := dirEntry.Name()
 		entries = append(entries, fileEntry{
-			name:      dirEntry.Name(),
+			name:      name,
 			path:      entryPath,
+			kind:      describeKind(name, isDir, isSymlink),
 			isDir:     isDir,
 			isSymlink: isSymlink,
 			size:      info.Size(),
 			modTime:   info.ModTime(),
 		})
 	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].isDir != entries[j].isDir {
-			return entries[i].isDir
-		}
-		left := strings.ToLower(entries[i].name)
-		right := strings.ToLower(entries[j].name)
-		if left == right {
-			return entries[i].name < entries[j].name
-		}
-		return left < right
-	})
+	sortEntries(entries, sortByName, true)
 	return entries, nil
+}
+
+func sortEntries(entries []fileEntry, field sortField, asc bool) {
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		// Folders stay grouped ahead of files so directory navigation remains predictable.
+		if a.isDir != b.isDir {
+			return a.isDir
+		}
+		cmp := compareEntries(a, b, field)
+		if cmp != 0 {
+			if asc {
+				return cmp < 0
+			}
+			return cmp > 0
+		}
+		return compareEntryNames(a.name, b.name) < 0
+	})
+}
+
+func compareEntries(a, b fileEntry, field sortField) int {
+	switch field {
+	case sortByKind:
+		ka, kb := strings.ToLower(a.kind), strings.ToLower(b.kind)
+		if ka != kb {
+			if ka < kb {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	case sortByModified:
+		if !a.modTime.Equal(b.modTime) {
+			if a.modTime.Before(b.modTime) {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	case sortBySize:
+		if a.isDir && b.isDir {
+			return 0
+		}
+		if a.size != b.size {
+			if a.size < b.size {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	default:
+		return compareEntryNames(a.name, b.name)
+	}
+}
+
+func compareEntryNames(a, b string) int {
+	la, lb := strings.ToLower(a), strings.ToLower(b)
+	if la != lb {
+		if la < lb {
+			return -1
+		}
+		return 1
+	}
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
 }
 
 func createFolder(parent string) (string, error) {

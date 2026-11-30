@@ -12,6 +12,8 @@ import (
 func applicationMenu(b *browser) []desktop.MenuItem {
 	loading := b.loading.Get()
 	busy := loading || b.loadError.Get() != nil
+	currentSort := b.sortField.Get()
+	asc := b.sortAsc.Get()
 	return []desktop.MenuItem{
 		{
 			Label: "Finder",
@@ -65,6 +67,84 @@ func applicationMenu(b *browser) []desktop.MenuItem {
 		{
 			Label: "View",
 			Items: []desktop.MenuItem{
+				{
+					Label:     "as Icons",
+					Shortcut:  "mod+1",
+					When:      core.MenuNotEditing,
+					Checkable: true,
+					Radio:     true,
+					Checked:   b.viewMode.Get() == viewIcons,
+					OnSelect:  b.showIcons,
+				},
+				{
+					Label:     "as List",
+					Shortcut:  "mod+2",
+					When:      core.MenuNotEditing,
+					Checkable: true,
+					Radio:     true,
+					Checked:   b.viewMode.Get() == viewList,
+					OnSelect:  b.showList,
+				},
+				{Separator: true},
+				{
+					Label: "Sort By",
+					Items: []desktop.MenuItem{
+						{
+							Label:     "Name",
+							Shortcut:  "ctrl+alt+mod+1",
+							When:      core.MenuNotEditing,
+							Checkable: true,
+							Radio:     true,
+							Checked:   currentSort == sortByName,
+							OnSelect:  func() { b.setSort(sortByName) },
+						},
+						{
+							Label:     "Kind",
+							Shortcut:  "ctrl+alt+mod+2",
+							When:      core.MenuNotEditing,
+							Checkable: true,
+							Radio:     true,
+							Checked:   currentSort == sortByKind,
+							OnSelect:  func() { b.setSort(sortByKind) },
+						},
+						{
+							Label:     "Date Modified",
+							Shortcut:  "ctrl+alt+mod+3",
+							When:      core.MenuNotEditing,
+							Checkable: true,
+							Radio:     true,
+							Checked:   currentSort == sortByModified,
+							OnSelect:  func() { b.setSort(sortByModified) },
+						},
+						{
+							Label:     "Size",
+							Shortcut:  "ctrl+alt+mod+4",
+							When:      core.MenuNotEditing,
+							Checkable: true,
+							Radio:     true,
+							Checked:   currentSort == sortBySize,
+							OnSelect:  func() { b.setSort(sortBySize) },
+						},
+						{Separator: true},
+						{
+							Label:     "Ascending",
+							When:      core.MenuNotEditing,
+							Checkable: true,
+							Radio:     true,
+							Checked:   asc,
+							OnSelect:  func() { b.setSortDirection(true) },
+						},
+						{
+							Label:     "Descending",
+							When:      core.MenuNotEditing,
+							Checkable: true,
+							Radio:     true,
+							Checked:   !asc,
+							OnSelect:  func() { b.setSortDirection(false) },
+						},
+					},
+				},
+				{Separator: true},
 				{
 					Label:     "Show Sidebar",
 					Shortcut:  "mod+alt+s",
