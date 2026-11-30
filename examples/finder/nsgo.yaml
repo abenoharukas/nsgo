@@ -1,5 +1,5 @@
-name: Finder
-id: dev.oneo.nsgo.finder
+name: MyFinder
+id: dev.oneo.nsgo.myfinder
 version: 0.1.0
 
 dev:

@@ -16,7 +16,7 @@ func applicationMenu(b *browser) []desktop.MenuItem {
 	asc := b.sortAsc.Get()
 	return []desktop.MenuItem{
 		{
-			Label: "Finder",
+			Label: "MyFinder",
 			Items: []desktop.MenuItem{
 				{Role: desktop.MenuAbout},
 				{Separator: true},

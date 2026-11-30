@@ -227,7 +227,7 @@ func (b *browser) toolbar() core.Node {
 	busy := b.loading.Get
 	return ui.Toolbar{
 		Axis:   base.Horizontal,
-		Label:  "Finder toolbar",
+		Label:  "MyFinder toolbar",
 		TestID: "finder-toolbar",
 		Style:  core.Style{FlexGrow: 1, AlignSelf: core.AlignCenter, Gap: 4, Padding: core.Symmetric(3, 5)},
 		Children: []core.Node{
