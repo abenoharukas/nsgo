@@ -1,6 +1,6 @@
 # Finder
 
-A small macOS file manager built with NSGo. It focuses on fast path work: browse folders, enter a path directly, create folders, copy paths, open items, and open Terminal at a folder.
+A small macOS file manager built with NSGo. It focuses on fast path work: browse folders, enter a path directly, create folders, compress and extract ZIP archives, copy paths, open items, and open Terminal at a folder.
 
 ## Run
 
@@ -21,9 +21,11 @@ go tool nsgo build ./examples/finder
 - Home, Desktop, Documents, and Downloads shortcuts
 - Back, forward, and parent-folder navigation
 - Editable address field with `~` expansion
-- Icon and list views
+- Grid icon view with file-type icons
+- Right-hand details panel showing file/folder metadata (size, path, timestamps, permissions, recursive folder size) and image info (preview, dimensions, format, color profile, resolution)
 - Open files and folders
 - New Folder with collision-safe names
+- Compress to ZIP and Unzip from the item context menu, without overwriting existing files or folders
 - Copy Path
 - Open Terminal at the selected or current folder
 - Toolbar, context-menu, and keyboard access

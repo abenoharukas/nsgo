@@ -2,9 +2,9 @@
 
 ## Objective
 
-Build a standalone macOS file manager that makes everyday path work faster than Finder: browse real directories, enter a path directly, create folders, copy paths, open items, and open Terminal at a folder. The first release favors a small, reliable feature set over feature parity.
+Build a standalone macOS file manager that makes everyday path work faster than Finder: browse real directories, enter a path directly, create folders, compress and extract ZIP archives, copy paths, open items, and open Terminal at a folder. The first release favors a small, reliable feature set over feature parity.
 
-The app lives in `examples/finder` and uses NSGo's public APIs. It starts at the user's home directory and presents a familiar macOS window with a sidebar, toolbar, address field, and icon/list views.
+The app lives in `examples/finder` and uses NSGo's public APIs. It starts at the user's home directory and presents a familiar macOS window with a sidebar, toolbar, editable address field, icon grid view, and a right-hand details inspector panel.
 
 ## Commands
 
@@ -25,13 +25,17 @@ examples/finder/
   main.go           Process entry point
   app.go            Application/window lifecycle
   browser.go        Directory state, selection, loading, and actions
-  view.go           Sidebar, toolbar, file views, and context menus
+  view.go           Sidebar, toolbar, icon grid, detail panel, and context menus
+  metadata.go       File, folder, and image metadata inspection
   history.go        Back/forward folder history
   operations.go     Path normalization and filesystem operations
+  archive.go        ZIP compression and extraction
   menus.go          Application menu
   nsgo.yaml         Standalone macOS application configuration
-  app_test.go       UI workflow test
+  app_test.go       UI workflow tests
+  metadata_test.go  File, folder, and image metadata tests
   operations_test.go Path and filesystem tests
+  archive_test.go   ZIP round-trip, collision, and safety tests
   history_test.go   History tests
   SPEC.md           This specification
 ```
@@ -64,8 +68,8 @@ func normalizePath(input, base string) (string, error) {
 
 ## Testing Strategy
 
-- Unit-test path normalization, directory sorting, collision-safe folder naming, and error cases against `t.TempDir()` fixtures.
-- Use `nsgotest` for a UI smoke test: start at a temporary directory, enter a child path, create a folder, copy its path, and open it.
+- Unit-test path normalization, directory sorting, collision-safe folder and archive naming, ZIP round trips, unsafe archive paths, and error cases against `t.TempDir()` fixtures.
+- Use `nsgotest` for UI smoke tests: navigation, folder creation, path copying, opening items, and the Compress to ZIP/Unzip context-menu workflow.
 - Verify native behavior with `go tool nsgo test -target macos_arm64 ./examples/finder`.
 - Verify compilation and vetting with `go tool nsgo check -target macos_arm64 ./examples/finder`.
 - Manually confirm opening files, clipboard contents, and Terminal's working directory in the running app.
@@ -101,12 +105,15 @@ func normalizePath(input, base string) (string, error) {
 - Back, forward, and up navigate correctly without losing history.
 - Files open with their default application; folders navigate into them.
 - New Folder creates a uniquely named directory in the current folder and selects it.
+- Compress to ZIP creates a uniquely named sibling ZIP for the selected file or folder and selects it.
+- Unzip extracts the selected ZIP into a uniquely named sibling folder and selects it, without overwriting existing items or adding a redundant folder layer.
 - Copy Path writes the selected item's absolute path, or the current folder path when nothing is selected, to the clipboard.
 - Open Terminal launches Terminal.app at the selected folder, or the current folder when nothing is selected.
-- Icon and list views show the same directory contents and selection.
+- Files and folders render in a responsive grid icon view.
+- The right-hand detail panel shows file/folder metadata (size, path, timestamps, permissions, and async folder size) and image preview + image metadata when an image is selected.
 - Core actions are available from the toolbar, context menu, and keyboard shortcuts.
 - Unit/UI tests and the macOS check pass.
 
 ## Open Questions
 
-None for the first release. External Terminal launching initially uses macOS `open -a Terminal <folder>` through `os/exec`; a reusable `desktop` service can be considered later if the behavior proves insufficient.
+None for the first release. External Terminal launching uses macOS `open -a Terminal <folder>` and ZIP operations use `/usr/bin/ditto`, both through `os/exec`; reusable `desktop` services can be considered later if their behavior proves insufficient.

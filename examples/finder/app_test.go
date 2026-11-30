@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,7 +32,7 @@ func TestFinderGridAlignment(t *testing.T) {
 
 	app := nsgotest.StartApp(t, func(cx *core.Scope) {
 		startFinder(cx, root, nil)
-	}, nsgotest.Size(700, 500), nsgotest.Environment(core.Environment{
+	}, nsgotest.Size(960, 540), nsgotest.Environment(core.Environment{
 		OS:     core.OSMacOS,
 		Idiom:  core.IdiomDesktop,
 		Locale: "en-US",
@@ -87,6 +88,122 @@ func viewPosition(view *nsgotest.View) (float32, float32) {
 func near(a, b float32) bool {
 	difference := a - b
 	return difference >= -0.5 && difference <= 0.5
+}
+
+func TestFinderDetailPanel(t *testing.T) {
+	root := t.TempDir()
+	folder := filepath.Join(root, "Assets")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(folder, "readme.txt"), []byte("1234567890"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	imgPath := filepath.Join(root, "banner.png")
+	writeTestPNG(t, imgPath, 64, 48)
+	notePath := filepath.Join(root, "notes.txt")
+	if err := os.WriteFile(notePath, []byte("hello finder"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.WaitFor("id:finder-detail", time.Second)
+	app.WaitFor("id:finder-entry-Assets", time.Second)
+
+	// Select folder and verify calculated folder size & item count.
+	app.Press("id:finder-entry-Assets")
+	app.WaitUntil(2*time.Second, func() bool {
+		names := app.Query("id:finder-detail-name")
+		sizes := app.Query("id:finder-detail-size")
+		return len(names) == 1 && names[0].Props.Text == "Assets" &&
+			len(sizes) == 1 && strings.Contains(sizes[0].Props.Text, "10 B") && strings.Contains(sizes[0].Props.Text, "1 item")
+	})
+
+	// Select regular file and verify size & path.
+	app.Press("id:finder-entry-notes.txt")
+	app.WaitUntil(2*time.Second, func() bool {
+		names := app.Query("id:finder-detail-name")
+		sizes := app.Query("id:finder-detail-size")
+		paths := app.Query("id:finder-detail-path")
+		return len(names) == 1 && names[0].Props.Text == "notes.txt" &&
+			len(sizes) == 1 && sizes[0].Props.Text == "12 B" &&
+			len(paths) == 1 && paths[0].Props.Text == notePath
+	})
+	if views := app.Query("id:finder-detail-image-info"); len(views) != 0 {
+		t.Fatal("Image Info should not appear for a text file")
+	}
+
+	// Select PNG image and verify Image Info section and dimensions.
+	app.Press("id:finder-entry-banner.png")
+	app.WaitUntil(2*time.Second, func() bool {
+		dims := app.Query("id:finder-detail-dimensions")
+		formats := app.Query("id:finder-detail-format")
+		return len(dims) == 1 && dims[0].Props.Text == "64 × 48 px" &&
+			len(formats) == 1 && formats[0].Props.Text == "PNG"
+	})
+	if views := app.Query("id:finder-detail-image"); len(views) != 1 {
+		t.Fatalf("expected 1 preview image view, got %d", len(views))
+	}
+
+	// Toggle detail panel closed and back open.
+	app.Press("id:finder-toggle-detail")
+	app.WaitUntil(time.Second, func() bool {
+		panels := app.Query("id:finder-detail-panel")
+		return len(panels) == 0 || panels[0].Frame.Size.Width == 0
+	})
+	app.Press("id:finder-toggle-detail")
+	app.WaitUntil(time.Second, func() bool {
+		panels := app.Query("id:finder-detail-panel")
+		return len(panels) == 1 && panels[0].Frame.Size.Width > 0
+	})
+}
+
+func TestFinderArchiveWorkflow(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "Project Files")
+	if err := os.Mkdir(source, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(source, "hello.txt"), []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.WaitFor("id:finder-entry-Project Files", time.Second)
+	app.RightClick("id:finder-entry-Project Files")
+	app.WaitFor("text:Compress to ZIP", time.Second)
+	if views := app.Query("text:Unzip"); len(views) != 0 {
+		t.Fatal("Unzip is offered for a folder")
+	}
+	app.Press("text:Compress to ZIP")
+	app.WaitFor("id:finder-entry-Project Files.zip", time.Second)
+
+	app.RightClick("id:finder-entry-Project Files.zip")
+	app.WaitFor("text:Unzip", time.Second)
+	app.Press("text:Unzip")
+	app.WaitFor("id:finder-entry-Project Files 2", time.Second)
+
+	data, err := os.ReadFile(filepath.Join(root, "Project Files 2", "hello.txt"))
+	if err != nil || string(data) != "hello" {
+		t.Fatalf("extracted file = %q, %v", data, err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "Project Files 2", "Project Files")); !os.IsNotExist(err) {
+		t.Fatalf("extraction added a redundant folder: %v", err)
+	}
 }
 
 func TestFinderWorkflow(t *testing.T) {
@@ -210,11 +327,6 @@ func TestFinderWorkflow(t *testing.T) {
 	app.WaitFor("text:Open Terminal", time.Second)
 	app.Press("text:Open Terminal")
 	waitTerminal(root)
-
-	app.Press("id:finder-list-view")
-	app.WaitFor("id:finder-list", time.Second)
-	app.Press("id:finder-icons")
-	app.WaitFor("id:finder-grid", time.Second)
 
 	app.Clear("id:finder-address")
 	app.Type("id:finder-address", filepath.Join(root, "Empty"))
