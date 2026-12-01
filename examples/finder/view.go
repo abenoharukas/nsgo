@@ -36,7 +36,7 @@ func (b *browser) view() core.Node {
 				Style: ui.FillRest,
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
+						Style: ui.FillRest.Merge(core.Style{Overflow: core.Hidden}),
 						Children: []core.Node{
 							ui.ResizablePanelGroup{
 								Axis:        base.Horizontal,
@@ -88,18 +88,16 @@ func (b *browser) sidebarSections() []ui.SidebarSection {
 		label := sidebarFolderLabel(p)
 		pinnedItems = append(pinnedItems, b.sidebarDropItem(p, label, "sidebar-pinned-"+label, lucide.Pin, b.sidebarItemMenu(p)))
 	}
+	pinnedHint := "Drop folder to pin"
+	if len(pinnedItems) == 0 {
+		pinnedHint = "Drag or right-click a folder to pin it here"
+	}
 	pinnedSection := ui.SidebarSection{
 		Title:       "Pinned",
 		Collapsible: true,
 		TestID:      "sidebar-section-pinned",
 		Items:       pinnedItems,
-	}
-	if len(pinnedItems) == 0 {
-		pinnedSection.Note = core.Text{
-			Content:   "Right-click a folder to pin it here",
-			Style:     ui.TypeCaption,
-			StyleFunc: ui.Colored(colors.Muted),
-		}
+		Note:        b.sidebarSectionDropZone(dropTargetPinned, pinnedHint, "sidebar-pinned-drop", func(uris []string) { b.dropFolders(uris, "Pinned", b.pinFolder) }),
 	}
 
 	recentPaths := b.recent.Get()
@@ -132,11 +130,48 @@ func (b *browser) sidebarSections() []ui.SidebarSection {
 
 	return []ui.SidebarSection{
 		{
-			Title: "Favorites",
-			Items: b.sidebarItems(),
+			Title:  "Favorites",
+			TestID: "sidebar-section-favorites",
+			Items:  b.sidebarItems(),
+			Note:   b.sidebarSectionDropZone(dropTargetFavorites, "Drop folder to add", "sidebar-favorites-drop", func(uris []string) { b.dropFolders(uris, "Favorites", b.addFavorite) }),
 		},
 		pinnedSection,
 		recentSection,
+	}
+}
+
+func (b *browser) sidebarSectionDropZone(targetKey, hint, testID string, onDrop func([]string)) core.Node {
+	colors := ui.ColorsOf(b.cx)
+	return core.View{
+		TestID: testID,
+		Style: core.Style{
+			Padding:      core.Symmetric(4, 6),
+			CornerRadius: 6,
+		},
+		StyleFunc: func() core.Style {
+			if b.dropTarget.Get() == targetKey {
+				return core.Style{
+					Background:  ui.Alpha(colors.Accent(), 0.16),
+					BorderWidth: 1,
+					BorderColor: colors.Accent(),
+				}
+			}
+			return core.Style{}
+		},
+		OnFileDragEnter: func() { b.dropTarget.Set(targetKey) },
+		OnFileDragLeave: func() {
+			if b.dropTarget.Get() == targetKey {
+				b.dropTarget.Set("")
+			}
+		},
+		OnFileDrop: onDrop,
+		Children: []core.Node{
+			core.Text{
+				Content:   hint,
+				Style:     ui.TypeCaption,
+				StyleFunc: ui.Colored(colors.Muted),
+			},
+		},
 	}
 }
 
@@ -146,6 +181,16 @@ func sidebarFolderLabel(path string) string {
 		return path
 	}
 	return base
+}
+
+func (b *browser) favoriteItemMenu(path string) []core.Node {
+	return []core.Node{
+		ui.MenuItem{Text: "Open", OnSelect: func() { b.navigate(path) }, TestID: "sidebar-menu-open"},
+		ui.MenuItem{Text: "Remove from Favorites", OnSelect: func() { b.removeFavorite(path) }, TestID: "sidebar-menu-remove-favorite"},
+		ui.MenuSeparator{},
+		ui.MenuItem{Text: "Copy Path", OnSelect: func() { b.cx.SetClipboard(path); b.status.Set("Copied path: " + path) }, TestID: "sidebar-menu-copy-path"},
+		ui.MenuItem{Text: "Open Terminal", OnSelect: func() { b.openTerminal(path) }, TestID: "sidebar-menu-terminal"},
+	}
 }
 
 func (b *browser) sidebarItemMenu(path string) []core.Node {
@@ -163,12 +208,17 @@ func (b *browser) sidebarItemMenu(path string) []core.Node {
 }
 
 func (b *browser) sidebarItems() []ui.SidebarItem {
-	return []ui.SidebarItem{
+	items := []ui.SidebarItem{
 		b.sidebarDropItem(b.home, "Home", "sidebar-home", lucide.House, nil),
 		b.sidebarDropItem(filepath.Join(b.home, "Desktop"), "Desktop", "sidebar-desktop", lucide.Monitor, nil),
 		b.sidebarDropItem(filepath.Join(b.home, "Documents"), "Documents", "sidebar-documents", lucide.Files, nil),
 		b.sidebarDropItem(filepath.Join(b.home, "Downloads"), "Downloads", "sidebar-downloads", lucide.Download, nil),
 	}
+	for _, p := range b.favorites.Get() {
+		label := sidebarFolderLabel(p)
+		items = append(items, b.sidebarDropItem(p, label, "sidebar-favorite-"+label, lucide.Folder, b.favoriteItemMenu(p)))
+	}
+	return items
 }
 
 func (b *browser) sidebarDropItem(targetDir, text, testID string, icon func() *core.SVG, menu []core.Node) ui.SidebarItem {
@@ -289,6 +339,17 @@ func (b *browser) toolbar() core.Node {
 						Disabled: func() bool { return busy() || b.loadError.Get() != nil },
 						OnPress:  b.openTerminalAtTarget,
 						TestID:   "finder-terminal",
+					},
+					ui.IconButton{
+						Icon:  lucide.Trash,
+						Label: "Move to Trash",
+						Size:  28,
+						Disabled: func() bool {
+							_, ok := b.selectedEntry()
+							return busy() || b.loadError.Get() != nil || !ok
+						},
+						OnPress: b.trashSelected,
+						TestID:  "finder-trash",
 					},
 				},
 			},
@@ -428,7 +489,7 @@ func (b *browser) content() core.Node {
 				items = b.listView()
 			} else {
 				items = core.View{
-					Style: core.Style{FlexGrow: 1, MinHeight: core.Pt(0), MinWidth: core.Pt(0)},
+					Style: ui.FillRest,
 					OnLayout: func(bounds core.Bounds) {
 						columns := int((bounds.Size.Width - 16) / 96)
 						if columns < 1 {
@@ -488,7 +549,7 @@ func (b *browser) listView() core.Node {
 				EstimatedSize:     30,
 				Label:             "Files",
 				TestID:            "finder-list",
-				Style:             core.Style{FlexGrow: 1, MinHeight: core.Pt(0)},
+				Style:             ui.FillRest,
 				ListStyle:         core.Style{Padding: core.Symmetric(6, 8)},
 				RowStyle: core.Style{
 					Height:     core.Pt(28),
@@ -602,7 +663,7 @@ func (b *browser) iconView() core.Node {
 			Gap:               10,
 			Label:             "Files",
 			TestID:            "finder-grid",
-			Style:             core.Style{FlexGrow: 1},
+			Style:             ui.FillRest,
 			ListStyle:         core.Style{Padding: core.Symmetric(10, 14)},
 			RowStyle: core.Style{
 				Height:     core.Pt(88),
@@ -642,25 +703,25 @@ func (b *browser) listRow(entry fileEntry) core.Node {
 	sizeText := ui.Tabular(core.Text{
 		Content:   size,
 		MaxLines:  1,
-		Style:     ui.TypeCaption.Merge(core.Style{Width: core.Pt(76), TextAlign: core.TextAlignRight}),
+		Style:     ui.TypeCaption.Merge(core.Style{Width: core.Pt(76), FlexShrink: core.NoShrink, TextAlign: core.TextAlignRight}),
 		StyleFunc: ui.Colored(colors.Muted),
 	})
 	modText := ui.Tabular(core.Text{
 		Content:   entry.modTime.Format("Jan 2, 2006 15:04"),
 		MaxLines:  1,
-		Style:     ui.TypeCaption.Merge(core.Style{Width: core.Pt(128)}),
+		Style:     ui.TypeCaption.Merge(core.Style{Width: core.Pt(128), FlexShrink: core.NoShrink}),
 		StyleFunc: ui.Colored(colors.Muted),
 	})
 	kindText := core.Text{
 		Content:       entry.kind,
 		MaxLines:      1,
 		EllipsizeMode: core.EllipsizeTail,
-		Style:         ui.TypeCaption.Merge(core.Style{Width: core.Pt(116)}),
+		Style:         ui.TypeCaption.Merge(core.Style{Width: core.Pt(116), FlexShrink: core.NoShrink}),
 		StyleFunc:     ui.Colored(colors.Muted),
 	}
 	row := core.View{
 		TestID: fmt.Sprintf("finder-entry-%s", entry.name),
-		Style:  core.Style{FlexGrow: 1, MinWidth: core.Pt(0), Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, CornerRadius: 4},
+		Style:  ui.FillRest.Merge(core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, CornerRadius: 4}),
 		Desktop: core.DesktopViewProps{
 			DragFiles:     func() []string { return []string{entry.path} },
 			DragFilesMove: true,
@@ -1042,6 +1103,9 @@ func (b *browser) entryMenu(entry fileEntry) []core.Node {
 		ui.MenuItem{Text: "Open Terminal", Shortcut: "mod+alt+t", OnSelect: func() {
 			b.openTerminal(terminalFolder(entry))
 		}, TestID: "menu-terminal"},
+		ui.MenuItem{Text: "Move to Trash", Shortcut: "mod+backspace", Disabled: func() bool { return b.loading.Get() }, OnSelect: func() {
+			b.trashEntry(entry)
+		}, TestID: "menu-trash"},
 	)
 }
 

@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 )
 
 type viewMode int
@@ -30,9 +32,12 @@ const (
 )
 
 const (
-	maxRecentFolders = 8
-	storageKeyPinned = "finder.pinned"
-	storageKeyRecent = "finder.recent"
+	maxRecentFolders    = 8
+	storageKeyFavorites = "finder.favorites"
+	storageKeyPinned    = "finder.pinned"
+	storageKeyRecent    = "finder.recent"
+	dropTargetFavorites = "sidebar://favorites"
+	dropTargetPinned    = "sidebar://pinned"
 )
 
 type browser struct {
@@ -60,8 +65,10 @@ type browser struct {
 	detailCancel context.CancelFunc
 	pendingPath  string
 	dropTarget   *core.Signal[string]
+	favorites    *core.Signal[[]string]
 	pinned       *core.Signal[[]string]
 	recent       *core.Signal[[]string]
+	watcher      *dirWatcher
 	terminalOpen func(string) error
 }
 
@@ -70,7 +77,7 @@ func newBrowser(cx *core.Scope, initialPath string, terminalOpen func(string) er
 		terminalOpen = openTerminal
 	}
 	entries := []fileEntry(nil)
-	return &browser{
+	b := &browser{
 		cx:           cx,
 		home:         initialPath,
 		path:         core.NewSignal(cx, initialPath),
@@ -89,10 +96,20 @@ func newBrowser(cx *core.Scope, initialPath string, terminalOpen func(string) er
 		columns:      core.NewSignal(cx, 6),
 		selection:    base.NewSelection(cx, false),
 		dropTarget:   core.NewSignal(cx, ""),
+		favorites:    core.NewSignalFunc(cx, loadPathList(cx, storageKeyFavorites), slices.Equal[[]string]),
 		pinned:       core.NewSignalFunc(cx, loadPathList(cx, storageKeyPinned), slices.Equal[[]string]),
 		recent:       core.NewSignalFunc(cx, loadPathList(cx, storageKeyRecent), slices.Equal[[]string]),
 		terminalOpen: terminalOpen,
 	}
+	b.watcher = newDirWatcher(func(watchedPath string) {
+		cx.Post(func() {
+			if b.path.Get() == watchedPath && !b.loading.Get() {
+				b.load(watchedPath, navigationReload)
+			}
+		})
+	})
+	cx.Cleanup(func() { b.watcher.close() })
+	return b
 }
 
 func (b *browser) navigate(input string) {
@@ -115,7 +132,9 @@ func (b *browser) load(input string, kind navigationKind) {
 	b.loading.Set(true)
 	b.loadError.Set(nil)
 	b.status.Set("")
-	b.address.Set(normalized)
+	if kind != navigationReload {
+		b.address.Set(normalized)
+	}
 
 	go func() {
 		path, err := resolveDirectory(normalized, normalized)
@@ -148,8 +167,11 @@ func (b *browser) load(input string, kind navigationKind) {
 
 			sortEntries(entries, b.sortField.Get(), b.sortAsc.Get())
 			b.path.Set(path)
-			b.address.Set(path)
+			if kind != navigationReload {
+				b.address.Set(path)
+			}
 			b.entries.Set(&entries)
+			b.watcher.watch(path)
 			if kind != navigationReload {
 				b.recordRecent(path)
 			}
@@ -355,6 +377,35 @@ func (b *browser) newFolder() {
 			b.load(parent, navigationPush)
 		})
 	}()
+}
+
+func (b *browser) trashSelected() {
+	if entry, ok := b.selectedEntry(); ok {
+		b.trashEntry(entry)
+	}
+}
+
+func (b *browser) trashEntry(entry fileEntry) {
+	if b.loading.Get() || b.loadError.Get() != nil {
+		return
+	}
+	parent := b.path.Get()
+	desktop.TrashFile(b.cx, entry.path, func(_ string, err error) {
+		if err != nil {
+			b.status.Set(err.Error())
+			b.changed()
+			return
+		}
+		if b.selection.Has(entry.path) {
+			b.selection.Clear()
+		}
+		b.status.Set("Moved " + entry.name + " to Trash")
+		if b.path.Get() == parent {
+			b.load(parent, navigationReload)
+			return
+		}
+		b.changed()
+	})
 }
 
 func (b *browser) compress(entry fileEntry) {
@@ -565,7 +616,7 @@ func cleanPathList(list []string) []string {
 	return out
 }
 
-func (b *browser) isFavorite(path string) bool {
+func (b *browser) isDefaultFavorite(path string) bool {
 	p := filepath.Clean(path)
 	for _, fav := range []string{
 		filepath.Clean(b.home),
@@ -578,6 +629,62 @@ func (b *browser) isFavorite(path string) bool {
 		}
 	}
 	return false
+}
+
+func (b *browser) isFavorite(path string) bool {
+	p := filepath.Clean(path)
+	return b.isDefaultFavorite(p) || slices.Contains(b.favorites.Get(), p)
+}
+
+func (b *browser) addFavorite(path string) {
+	p := filepath.Clean(path)
+	if p == "" {
+		return
+	}
+	if b.isFavorite(p) {
+		b.status.Set(filepath.Base(p) + " is already in Favorites")
+		return
+	}
+	next := append(slices.Clone(b.favorites.Get()), p)
+	b.favorites.Set(next)
+	savePathList(b.cx, storageKeyFavorites, next)
+	b.status.Set("Added " + filepath.Base(p) + " to Favorites")
+	b.changed()
+}
+
+func (b *browser) removeFavorite(path string) {
+	p := filepath.Clean(path)
+	current := b.favorites.Get()
+	if !slices.Contains(current, p) {
+		return
+	}
+	next := slices.DeleteFunc(slices.Clone(current), func(item string) bool { return item == p })
+	b.favorites.Set(next)
+	savePathList(b.cx, storageKeyFavorites, next)
+	b.status.Set("Removed " + filepath.Base(p) + " from Favorites")
+	b.changed()
+}
+
+func (b *browser) dropFolders(uris []string, sectionName string, addFn func(string)) {
+	b.dropTarget.Set("")
+	paths := parseFileDropURIs(uris)
+	if len(paths) == 0 {
+		return
+	}
+	added := 0
+	for _, raw := range paths {
+		p := filepath.Clean(raw)
+		info, err := os.Stat(p)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		addFn(p)
+		added++
+	}
+	if added == 0 {
+		b.status.Set("Only folders can be added to " + sectionName)
+		b.changed()
+	}
 }
 
 func (b *browser) isPinned(path string) bool {

@@ -561,3 +561,201 @@ func TestFinderPinnedAndRecentSidebar(t *testing.T) {
 		return len(app.Query("id:sidebar-pinned-Assets")) == 0
 	})
 }
+
+func TestFinderSidebarDragFavoritesAndPinned(t *testing.T) {
+	root := t.TempDir()
+	projects := filepath.Join(root, "Projects")
+	textures := filepath.Join(root, "Textures")
+	for _, dir := range []string{projects, textures} {
+		if err := os.Mkdir(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(projects, "scene.blend"), []byte("BLENDER"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	noteFile := filepath.Join(root, "note.txt")
+	if err := os.WriteFile(noteFile, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.WaitFor("id:sidebar-favorites-drop", time.Second)
+	app.WaitFor("id:sidebar-pinned-drop", time.Second)
+
+	// Dropping a regular file onto Favorites does not add it.
+	app.DropFiles("id:sidebar-favorites-drop", "file://"+noteFile)
+	app.Settle()
+	if views := app.Query("id:sidebar-favorite-note.txt"); len(views) != 0 {
+		t.Fatal("non-folder file was added to Favorites")
+	}
+
+	// Dropping a folder onto Favorites adds it as a sidebar shortcut and persists it.
+	app.DropFiles("id:sidebar-favorites-drop", "file://"+projects)
+	app.WaitFor("id:sidebar-favorite-Projects", time.Second)
+	rawFavs, ok := app.Storage().GetItem(storageKeyFavorites)
+	if !ok || !strings.Contains(rawFavs, projects) {
+		t.Fatalf("stored favorites = %q (ok=%v), want path %q", rawFavs, ok, projects)
+	}
+
+	// Clicking the new Favorite navigates into that folder.
+	app.Press("id:sidebar-favorite-Projects")
+	app.WaitFor("id:finder-entry-scene.blend", time.Second)
+
+	// Right-clicking the custom Favorite allows removing it.
+	app.RightClick("id:sidebar-favorite-Projects")
+	app.WaitFor("text:Remove from Favorites", time.Second)
+	app.Press("text:Remove from Favorites")
+	app.WaitUntil(time.Second, func() bool {
+		return len(app.Query("id:sidebar-favorite-Projects")) == 0
+	})
+
+	// Dropping a folder onto Pinned adds it to the Pinned section.
+	app.DropFiles("id:sidebar-pinned-drop", "file://"+textures)
+	app.WaitFor("id:sidebar-pinned-Textures", time.Second)
+}
+
+func TestFinderListScrollAndTruncation(t *testing.T) {
+	root := t.TempDir()
+	longName := "lumixraku - Binance - Full Stack Engineer (Identity & Security).pdf"
+	if err := os.WriteFile(filepath.Join(root, longName), []byte("pdf"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("file-%02d.txt", i)
+		if err := os.WriteFile(filepath.Join(root, name), []byte("data"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(960, 540), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.WaitFor("id:finder-grid", time.Second)
+	app.Settle()
+	gridViews := app.Query("id:finder-grid")
+	if len(gridViews) != 1 {
+		t.Fatalf("expected 1 finder-grid, got %d", len(gridViews))
+	}
+	_, gridY := viewPosition(gridViews[0])
+	if gridBottom := gridY + float32(gridViews[0].Frame.Size.Height); gridBottom > 540 {
+		t.Fatalf("finder-grid bottom = %v, exceeds window height 540 (no scroll constraint)", gridBottom)
+	}
+
+	app.Press("id:finder-list-view")
+	app.WaitFor("id:finder-list", time.Second)
+	app.Settle()
+
+	listViews := app.Query("id:finder-list")
+	if len(listViews) != 1 {
+		t.Fatalf("expected 1 finder-list, got %d", len(listViews))
+	}
+	_, listY := viewPosition(listViews[0])
+	listBottom := listY + float32(listViews[0].Frame.Size.Height)
+	if listBottom > 540 {
+		t.Fatalf("finder-list bottom = %v, exceeds window height 540 (no scroll constraint)", listBottom)
+	}
+
+	statusViews := app.Query("id:finder-sort-status")
+	if len(statusViews) != 1 {
+		t.Fatalf("expected 1 finder-sort-status, got %d", len(statusViews))
+	}
+	_, statusY := viewPosition(statusViews[0])
+	statusBottom := statusY + float32(statusViews[0].Frame.Size.Height)
+	if statusBottom > 540.5 {
+		t.Fatalf("status bar bottom = %v, pushed outside window", statusBottom)
+	}
+
+	longRow := app.Query("id:finder-entry-" + longName)
+	if len(longRow) == 1 && float32(longRow[0].Frame.Size.Width) > float32(listViews[0].Frame.Size.Width) {
+		t.Fatalf("long filename row width %v exceeds list width %v", longRow[0].Frame.Size.Width, listViews[0].Frame.Size.Width)
+	}
+}
+
+func TestFinderExternalDirectoryWatch(t *testing.T) {
+	root := t.TempDir()
+	initial := filepath.Join(root, "initial.txt")
+	if err := os.WriteFile(initial, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.WaitFor("id:finder-entry-initial.txt", time.Second)
+
+	// External creation (e.g. from Terminal) automatically refreshes the directory.
+	created := filepath.Join(root, "from-terminal.txt")
+	if err := os.WriteFile(created, []byte("created"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitFor("id:finder-entry-from-terminal.txt", 2*time.Second)
+
+	// External deletion (e.g. rm in Terminal) automatically removes the item from view.
+	if err := os.Remove(initial); err != nil {
+		t.Fatal(err)
+	}
+	app.WaitUntil(2*time.Second, func() bool {
+		return len(app.Query("id:finder-entry-initial.txt")) == 0
+	})
+}
+
+func TestFinderTrashButton(t *testing.T) {
+	root := t.TempDir()
+	target := filepath.Join(root, "delete-me.txt")
+	if err := os.WriteFile(target, []byte("bye"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	app := nsgotest.StartApp(t, func(cx *core.Scope) {
+		startFinder(cx, root, nil)
+	}, nsgotest.Size(1100, 720), nsgotest.Environment(core.Environment{
+		OS:     core.OSMacOS,
+		Idiom:  core.IdiomDesktop,
+		Locale: "en-US",
+	}))
+
+	app.TrashFile = func(path string) (string, error) {
+		if err := os.RemoveAll(path); err != nil {
+			return "", err
+		}
+		return "", nil
+	}
+
+	app.WaitFor("id:finder-entry-delete-me.txt", time.Second)
+
+	// Trash button is disabled while nothing is selected.
+	app.WaitUntil(time.Second, func() bool {
+		views := app.Query("id:finder-trash")
+		return len(views) == 1 && views[0].Props.Disabled
+	})
+
+	// Selecting the item enables Trash, and pressing it moves the item to Trash.
+	app.Press("id:finder-entry-delete-me.txt")
+	app.WaitUntil(time.Second, func() bool {
+		views := app.Query("id:finder-trash")
+		return len(views) == 1 && !views[0].Props.Disabled
+	})
+	app.Press("id:finder-trash")
+	app.WaitUntil(2*time.Second, func() bool {
+		_, err := os.Stat(target)
+		return os.IsNotExist(err) && len(app.Query("id:finder-entry-delete-me.txt")) == 0
+	})
+}

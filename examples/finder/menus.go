@@ -40,6 +40,13 @@ func applicationMenu(b *browser) []desktop.MenuItem {
 					Disabled: busy || b.selection.Len() == 0,
 					OnSelect: b.openSelected,
 				},
+				{
+					Label:    "Move to Trash",
+					Shortcut: "mod+backspace",
+					When:     core.MenuNotEditing,
+					Disabled: busy || b.selection.Len() == 0,
+					OnSelect: b.trashSelected,
+				},
 				{Separator: true},
 				{Role: desktop.MenuClose},
 			},
