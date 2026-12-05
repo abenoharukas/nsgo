@@ -130,6 +130,26 @@ func (s *surface) endPan(event objc.ID) bool {
 	return true
 }
 
+// cancelPan cancels an in-progress pan when the window stops being key,
+// reporting GestureCancelled if the pan had already activated so views do not
+// receive stale translation deltas when focus returns.
+func (s *surface) cancelPan() {
+	t := s.pan
+	s.pan = nil
+	if t == nil || !t.active {
+		return
+	}
+	at := apple.CGPoint{X: float64(t.start.X) + float64(t.at.X), Y: float64(t.start.Y) - float64(t.at.Y)}
+	local := t.view.windowPoint(at)
+	t.view.report(driver.Event{
+		Kind:         driver.EventPan,
+		Phase:        driver.GestureCancelled,
+		Point:        t.at,
+		Position:     driver.Point{X: driver.Points(local.X), Y: driver.Points(local.Y)},
+		PagePosition: t.view.page(at),
+	})
+}
+
 // NSEventPhase's bits.
 const phaseBegan, phaseChanged, phaseEnded, phaseCancelled = 1, 4, 8, 16
 

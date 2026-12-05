@@ -344,6 +344,7 @@ func (t *testSurface) BlurWindow() error {
 		}
 		t.s.releaseKeys()
 		t.s.releaseMouseButtons()
+		t.s.cancelPan()
 		if t.test != nil && t.s.hideOnBlur && !t.s.noActivate && objc.Send[bool](t.s.window, sel("isVisible")) {
 			t.s.hidePanel(true)
 		}
