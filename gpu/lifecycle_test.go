@@ -732,3 +732,88 @@ func TestGPUDesktopWindowShowingInactiveDraws(t *testing.T) {
 		t.Fatalf("center pixel = %v, want red", got)
 	}
 }
+
+func TestViewLifecycleEffectDoesNotCloseOnFrameResources(t *testing.T) {
+	env := func(lc core.Lifecycle) core.Environment {
+		return core.Environment{OS: core.OSMacOS, GPU: true, Lifecycle: lc}
+	}
+	var (
+		dev       *gpu.Device
+		frameBuf  *gpu.Buffer
+		frameTex  *gpu.Texture
+		resumeBuf *gpu.Buffer
+		frames    int
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return gpu.View(cx, gpu.ViewProps{
+			TestID: "viewport", Style: core.Style{FlexGrow: 1},
+			OnReady: func(d *gpu.Device) { dev = d },
+			OnResume: func() {
+				if dev != nil && resumeBuf == nil {
+					b, err := dev.CreateBuffer(cx, gpu.BufferDesc{Size: 16, Usage: gpu.UsageUniform})
+					if err != nil {
+						t.Errorf("OnResume CreateBuffer: %v", err)
+						return
+					}
+					resumeBuf = b
+				}
+			},
+			OnFrame: func(f *gpu.Frame) {
+				frames++
+				if frameBuf == nil {
+					b, err := dev.CreateBuffer(cx, gpu.BufferDesc{Size: 16, Usage: gpu.UsageUniform})
+					if err != nil {
+						t.Errorf("OnFrame CreateBuffer: %v", err)
+						return
+					}
+					frameBuf = b
+				}
+				if frameTex == nil {
+					tex, err := dev.CreateTexture(cx, gpu.TextureDesc{
+						Width:  4,
+						Height: 4,
+						Format: gpu.FormatRGBA8Unorm,
+						Usage:  gpu.TextureSampled | gpu.TextureCopyDst,
+					})
+					if err != nil {
+						t.Errorf("OnFrame CreateTexture: %v", err)
+						return
+					}
+					frameTex = tex
+				}
+				pass := f.BeginRenderPass(gpu.RenderPassDesc{})
+				pass.ClearColor(core.RGB(0x00ff00))
+				pass.End()
+				f.Submit()
+			},
+		})
+	}, nsgotest.Size(64, 64), nsgotest.ManualFrames(), nsgotest.Environment(env(core.LifecycleBackground)))
+
+	// Resume from Background into Inactive (starts the RAF loop from the lifecycle effect).
+	app.SetEnvironment(env(core.LifecycleInactive))
+	app.Advance(16 * time.Millisecond)
+	if frames == 0 || frameBuf == nil || frameTex == nil || resumeBuf == nil {
+		t.Fatalf("expected OnResume and OnFrame resources after resume (frames=%d buf=%v tex=%v resumeBuf=%v)",
+			frames, frameBuf != nil, frameTex != nil, resumeBuf != nil)
+	}
+
+	// Focus gain and focus loss re-run the lifecycle effect; resources created in OnFrame/OnResume must stay live.
+	app.SetEnvironment(env(core.LifecycleActive))
+	app.SetEnvironment(env(core.LifecycleInactive))
+	app.SetEnvironment(env(core.LifecycleActive))
+
+	if !frameBuf.Valid() {
+		t.Fatalf("OnFrame buffer was closed when lifecycle changed")
+	}
+	if !frameTex.Valid() {
+		t.Fatalf("OnFrame texture was closed when lifecycle changed")
+	}
+	if !resumeBuf.Valid() {
+		t.Fatalf("OnResume buffer was closed when lifecycle changed")
+	}
+	before := frames
+	app.Advance(16 * time.Millisecond)
+	if frames <= before {
+		t.Fatalf("expected OnFrame to continue running after lifecycle focus transitions")
+	}
+}

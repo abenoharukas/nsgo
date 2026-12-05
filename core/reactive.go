@@ -525,6 +525,12 @@ func init() {
 		}
 		return c.remove
 	}
+	driver.ScopeRun = func(scope any, fn func()) {
+		o := scope.(*Scope)
+		if !o.Disposed() {
+			o.rt.run(o, fn)
+		}
+	}
 }
 
 // Context returns a context cancelled when the current owner is disposed
