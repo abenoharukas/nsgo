@@ -495,6 +495,7 @@ func activityCallback(object, pspec, data uintptr) {
 			if !windowActive(w.rootWindow()) {
 				w.releaseKeys()
 				w.releaseMouseButtons()
+				w.cancelPan()
 			}
 			if w.kind == driver.SurfacePanel && w.hideOnBlur && w.visible && w.focused && !active {
 				w.visible = false

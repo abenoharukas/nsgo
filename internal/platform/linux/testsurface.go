@@ -167,6 +167,7 @@ func (t *testSurface) BlurWindow() error {
 	t.onLoop(func() {
 		t.w.releaseKeys()
 		t.w.releaseMouseButtons()
+		t.w.cancelPan()
 	})
 	return nil
 }

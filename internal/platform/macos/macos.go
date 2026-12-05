@@ -1583,6 +1583,7 @@ func (s *surface) observe() {
 			s.commitMarked()
 			s.releaseKeys()
 			s.releaseMouseButtons()
+			s.cancelPan()
 		}
 	}))
 

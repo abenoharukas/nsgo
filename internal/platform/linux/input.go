@@ -391,6 +391,25 @@ func dragEndCallback(gesture uintptr, offsetX, offsetY float64, data uintptr) {
 	w.reportGesture(driver.Event{Kind: driver.EventPan, ID: g.v.id, Phase: driver.GestureEnded, Point: d, Position: g.v.local(now), PagePosition: now, Velocity: g.velocity})
 }
 
+// cancelPan cancels an in-progress pan when the window loses focus, reporting
+// GestureCancelled if the pan had already activated.
+func (w *window) cancelPan() {
+	g := w.panning
+	w.panning = nil
+	if g == nil || !g.active || g.failed || g.v.deleted {
+		return
+	}
+	d := driver.Point{X: g.lastPage.X - g.start.X, Y: g.lastPage.Y - g.start.Y}
+	w.reportGesture(driver.Event{
+		Kind:         driver.EventPan,
+		ID:           g.v.id,
+		Phase:        driver.GestureCancelled,
+		Point:        d,
+		Position:     g.v.local(g.lastPage),
+		PagePosition: g.lastPage,
+	})
+}
+
 // longPressDelay is how long a press is held to be a long press, unless
 // the view's DelayLongPress says else.
 const longPressDelay = 500 * time.Millisecond
