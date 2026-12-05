@@ -142,7 +142,9 @@ func View(cx *core.Scope, props ViewProps) core.Node {
 				stopFrame = cx.RequestAnimationFrame(tick)
 			}
 		}
-		stopFrame = cx.RequestAnimationFrame(tick)
+		cx.Run(func() {
+			stopFrame = cx.RequestAnimationFrame(tick)
+		})
 	}
 
 	// Gate GPU frame submission on app/window lifecycle so backgrounded apps (especially iOS Metal and Android Activity pause) never submit GPU work. Elsewhere a view that shows draws, focused or not: a desktop window starts in the background until it is ordered in, and may then show without the focus (#2760). iOS reports inactive as it enters the foreground, while UIKit still counts it in the background and Metal refuses its work, so there only active resumes.
@@ -156,7 +158,7 @@ func View(cx *core.Scope, props ViewProps) core.Node {
 					activeDev.setSuspended(true)
 				}
 				if props.OnSuspend != nil {
-					props.OnSuspend()
+					cx.Run(props.OnSuspend)
 				}
 			}
 			return
@@ -168,7 +170,7 @@ func View(cx *core.Scope, props ViewProps) core.Node {
 				activeDev.flushOpsOnly()
 			}
 			if props.OnResume != nil {
-				props.OnResume()
+				cx.Run(props.OnResume)
 			}
 			if activeDev != nil && activeDev.alive() {
 				startLoop(activeDev)
