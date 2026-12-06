@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"image/color"
+	"math"
 	"strings"
 	"testing"
 
@@ -82,6 +83,93 @@ fn write(i: u32, n: u32) { output[i] = n; }
 				t.Errorf("dispatch wrote %v, want %v", vals, tc.want)
 			}
 		})
+	}
+}
+
+func TestWGSLComputeBitwiseComplementReadback(t *testing.T) {
+	mod := gpu.MustCompileWGSL(`
+struct Values {
+  signed_vec: vec4i,
+  unsigned_vec: vec4u,
+  signed_scalar: i32,
+  unsigned_scalar: u32,
+  signed_float: f32,
+  unsigned_float: f32,
+}
+@group(0) @binding(0) var<storage, read_write> values: Values;
+@compute @workgroup_size(1) fn main() {
+  let signed_result = ~values.signed_vec;
+  let unsigned_result = ~values.unsigned_vec;
+  values.signed_vec = signed_result;
+  values.unsigned_vec = unsigned_result;
+  values.signed_scalar = ~values.signed_scalar;
+  values.unsigned_scalar = ~values.unsigned_scalar;
+  values.signed_float = vec4f(signed_result).y;
+  values.unsigned_float = vec4f(unsigned_result).x;
+}
+`)
+	sr := gpu.NewSoftwareRenderer(1, 1, gpu.FormatUndefined)
+	defer sr.Close()
+	dev := sr.Device()
+	out, err := dev.CreateBuffer(nil, gpu.BufferDesc{
+		Usage: gpu.UsageStorage | gpu.UsageCopySrc,
+		Data: packUint32s(
+			0x80000000, 0x7fffffff, 0, 0xfffffffe,
+			0, 0xffffffff, 0x80000000, 0x01234567,
+			0xffffff80, 0x0000ffff, 0, 0,
+		),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	layout, err := dev.CreateBindGroupLayout(nil, []gpu.BindGroupLayoutEntry{{
+		Binding: 0, Visibility: gpu.StageCompute, Type: gpu.BindingTypeStorageBuffer,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := dev.CreateBindGroup(nil, layout, []gpu.BindGroupEntry{{Binding: 0, Buffer: out}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe, err := dev.CreateComputePipeline(nil, gpu.ComputePipelineDesc{
+		Compute: gpu.ShaderStage{Module: mod, EntryPoint: "main"},
+		Layouts: []*gpu.BindGroupLayout{layout},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	enc := dev.BeginEncoder()
+	pass := enc.BeginComputePass()
+	pass.SetPipeline(pipe)
+	pass.SetBindGroup(0, group)
+	if err := pass.Dispatch(1, 1, 1); err != nil {
+		t.Fatal(err)
+	}
+	pass.End()
+	dev.Submit(enc.Finish())
+	if err := sr.LastError(); err != nil {
+		t.Fatal(err)
+	}
+	want := [...]uint32{
+		0x7fffffff, 0x80000000, 0xffffffff, 1,
+		0xffffffff, 0, 0x7fffffff, 0xfedcba98,
+		127, 0xffff0000, math.Float32bits(-2147483648), math.Float32bits(4294967295),
+	}
+	var got []byte
+	dev.ReadBuffer(out, 0, uint64(len(want)*4), func(data []byte, err error) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = data
+	})
+	if len(got) != len(want)*4 {
+		t.Fatalf("read %d bytes, want %d", len(got), len(want)*4)
+	}
+	for i, w := range want {
+		if v := binary.LittleEndian.Uint32(got[i*4:]); v != w {
+			t.Errorf("word %d = %#08x, want %#08x", i, v, w)
+		}
 	}
 }
 

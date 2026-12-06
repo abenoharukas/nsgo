@@ -1114,6 +1114,10 @@ type InputConfig struct {
 	HideIndicator bool
 	// PasteBehavior says whether a paste inserts its text.
 	PasteBehavior PasteBehavior
+	// ReportTextCommands asks the backend to forward platform text-editing
+	// commands (such as macOS Cocoa doCommandBySelector: actions) via
+	// EventTextCommand rather than applying them to the native field's own buffer.
+	ReportTextCommands bool
 }
 
 // Equal reports whether a and b describe the same input configuration.
@@ -1129,7 +1133,8 @@ func (a InputConfig) Equal(b InputConfig) bool {
 		a.KeyboardAppearance == b.KeyboardAppearance && a.PlaceholderColor == b.PlaceholderColor &&
 		a.SelectionColor == b.SelectionColor && a.CaretColor == b.CaretColor &&
 		a.AccentColor == b.AccentColor && a.HideCaret == b.HideCaret &&
-		a.HideIndicator == b.HideIndicator && a.PasteBehavior == b.PasteBehavior
+		a.HideIndicator == b.HideIndicator && a.PasteBehavior == b.PasteBehavior &&
+		a.ReportTextCommands == b.ReportTextCommands
 }
 
 // KeyboardType picks a software keyboard.

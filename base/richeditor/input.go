@@ -35,7 +35,7 @@ func (v *rv) sinkView() core.Node {
 	return core.Input{Ref: v.sinkRef, Label: v.p.Label, AutoFocus: v.p.AutoFocus, Value: v.sink.Get, HideCaret: true,
 		PasteBehavior: core.PasteReport, SubmitBehavior: core.SubmitBehaviorSubmit,
 		ReadonlyFunc: func() bool { v.rev.Get(); return !v.s.Editable() },
-		OnPaste:      v.pasted, OnEditAction: v.editAction, OnChange: v.sinkChanged,
+		OnPaste:      v.pasted, OnEditAction: v.editAction, OnTextCommand: v.textCommand, OnChange: v.sinkChanged,
 		OnSubmit: func(string) {
 			v.clearSink()
 			v.s.HandleKey("Enter")
@@ -322,23 +322,28 @@ func (v *rv) movePage(dir int, extend bool) {
 	}
 }
 
-// lineEnd goes to the visual line's start or end.
-func (v *rv) lineEnd(dir int, extend bool) {
+// lineEndPos returns the visual line's start or end position for the current caret.
+func (v *rv) lineEndPos(dir int) (int, bool) {
 	head := v.s.State().Selection.Head()
 	b := v.textblockAt(head)
 	if b == nil {
-		return
+		return 0, false
 	}
 	r, ok := v.CoordsAtPos(head)
 	if !ok {
-		return
+		return 0, false
 	}
 	frame, _ := v.boxOf(b)
 	x := frame.X - 1
 	if dir > 0 {
 		x = frame.X + frame.Width + 1
 	}
-	if pos, ok := v.PosAtCoords(x, r.Y+r.Height/2); ok {
+	return v.PosAtCoords(x, r.Y+r.Height/2)
+}
+
+// lineEnd goes to the visual line's start or end.
+func (v *rv) lineEnd(dir int, extend bool) {
+	if pos, ok := v.lineEndPos(dir); ok {
 		v.s.setHead(pos, extend, dir)
 	}
 }

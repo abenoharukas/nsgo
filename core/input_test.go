@@ -376,3 +376,26 @@ func TestInputLanguageInheritsAndUpdates(t *testing.T) {
 		t.Errorf("inherited input unexpectedly re-sent when app locale changed")
 	}
 }
+
+func TestInputTextCommandDispatch(t *testing.T) {
+	var cmds []string
+	h := newHost(t, Size{Width: 300, Height: 200}, func(*Scope) Node {
+		return Input{TestID: "sink", OnTextCommand: func(cmd string) { cmds = append(cmds, cmd) }}
+	})
+	b := h.commit()
+	sink := h.find("sink")
+	var gotCfg *driver.InputConfig
+	for _, it := range b.Items {
+		if it.Kind == driver.ItemInput && it.ID == sink.id {
+			gotCfg = it.Input
+		}
+	}
+	if gotCfg == nil || !gotCfg.ReportTextCommands {
+		t.Fatalf("InputConfig.ReportTextCommands = false, want true (%+v)", gotCfg)
+	}
+	h.tree.Dispatch(driver.Event{Kind: driver.EventTextCommand, ID: sink.id, Text: "moveToBeginningOfParagraph:"})
+	h.tree.Dispatch(driver.Event{Kind: driver.EventTextCommand, ID: sink.id, Text: "deleteToEndOfParagraph:"})
+	if len(cmds) != 2 || cmds[0] != "moveToBeginningOfParagraph:" || cmds[1] != "deleteToEndOfParagraph:" {
+		t.Fatalf("cmds = %v, want [moveToBeginningOfParagraph: deleteToEndOfParagraph:]", cmds)
+	}
+}

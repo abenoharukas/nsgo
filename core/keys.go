@@ -22,7 +22,7 @@ type KeyEvent struct {
 	Repeat bool
 }
 
-// KeyCodesDown returns the physical positions held on cx's window, sorted. It tracks changes as KeysDown does and omits keys with unknown positions.
+// KeyCodesDown returns the physical positions held on cx's window, sorted. It omits unknown positions and updates in the same batch as KeysDown.
 func KeyCodesDown(cx *Scope) []string {
 	if t := cx.tree(); t != nil {
 		return slices.Clone(t.codesHeld().Get())
@@ -138,10 +138,12 @@ func (t *Tree) followKeys() {
 	}
 }
 
-// holdKey counts a logical key and its position as they go down or come up.
+// holdKey publishes the logical key and physical position for one press or release together.
 func (t *Tree) holdKey(name, code string, delta int) {
-	countHeld(&t.held, t.heldRead, name, delta)
-	countHeld(&t.heldCodes, t.codeRead, code, delta)
+	t.root.Batch(func() {
+		countHeld(&t.held, t.heldRead, name, delta)
+		countHeld(&t.heldCodes, t.codeRead, code, delta)
+	})
 }
 
 func countHeld(held *map[string]int, read *Signal[[]string], name string, delta int) {

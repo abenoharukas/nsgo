@@ -2,7 +2,7 @@ name: Release
 
 # Tags and publishes a release, only once every check has passed. A maintainer decides the version: `go run ./tools/changelog release X.Y.Z` turns CHANGELOG.md's `## [Unreleased]` and changelog.d's fragments into `## [X.Y.Z] - YYYY-MM-DD` above a fresh `## [Unreleased]`, grouped for the notes with breaking changes first; they write its highlights, merge that to main, then run this workflow on main with that version (`gh workflow run release.yml -f version=X.Y.Z`).
 #
-# The run refuses a malformed version, a ref other than main, a commit that is no longer main's tip, a tag that already exists and a version the Go module proxy already serves. It then refuses fragments left uncollected, a missing changelog section and an Android runtime not built from its Java, and runs every job of test.yml, the Apple jobs pull requests skip included. Beside the tests it builds the prebuilt nsgo binaries from the tested commit (release-assets.yml): an archive per platform and checksums.txt. Only after all of that passes does it create the annotated tag vX.Y.Z on the tested commit, publish the section as the release's notes with those archives attached (a prerelease for a version with a suffix such as -rc.1) and ask the proxy for the version so pkg.go.dev lists it. A tag created with GITHUB_TOKEN starts no workflow, so this same run publishes it.
+# The run refuses a malformed version, a ref other than main, a commit that is no longer main's tip, a tag that already exists and a version the Go module proxy already serves. It then refuses fragments left uncollected, a missing changelog section and an Android runtime not built from its Java, and runs every job of test.yml, those pull requests and docs-only changes skip included. Beside the tests it builds the prebuilt nsgo binaries from the tested commit (release-assets.yml): an archive per platform and checksums.txt. Only after all of that passes does it create the annotated tag vX.Y.Z on the tested commit, publish the section as the release's notes with those archives attached (a prerelease for a version with a suffix such as -rc.1) and ask the proxy for the version so pkg.go.dev lists it. A tag created with GITHUB_TOKEN starts no workflow, so this same run publishes it.
 #
 # Pushing a tag vX.Y.Z on main still runs the same checks and publishes, for compatibility, but the version is public from the push on: the proxy may cache it before any check runs, and a failure then burns the version for good, as happened to v0.3.1 and v0.3.2 (#2380).
 
@@ -148,7 +148,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          # The JDK the committed runtime is built with, as in test.yml's android job, so javac gives the same class files.
+          # The JDK the committed runtime is built with, as in test.yml's android-runtime job, so javac gives the same class files.
           java-version: '21'
       - name: Rebuild the runtime and compare it with the committed one
         run: |
@@ -157,7 +157,7 @@ jobs:
           committed="$RUNNER_TEMP/committed"
           mkdir -p "$committed"
           cp "$runtime/classes.dex" "$runtime/classes.jar" "$committed/"
-          # The same build as test.yml's android job and android-runtime.yml, which also installs the SDK packages the runner image lacks.
+          # The same build as test.yml's android-runtime job and android-runtime.yml, which also installs the SDK packages the runner image lacks.
           .github/scripts/build-android-runtime.sh
           dexdump=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name dexdump | sort -V | tail -n 1)
           if [ -z "$dexdump" ]; then
@@ -204,7 +204,7 @@ jobs:
     needs: notes
     uses: ./.github/workflows/test.yml
     with:
-      # Every job, the Apple jobs pull requests skip included: v0.3.2 failed apple-simulator, which no pull request had run.
+      # Every job, those pull requests skip included: v0.3.2 failed apple-simulator, which no pull request had run.
       all-jobs: true
 
   assets:

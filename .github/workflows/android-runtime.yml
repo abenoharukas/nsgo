@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
-          # The JDK the committed runtime is built with, as in test.yml's android job and release.yml's check, so javac gives the same class files.
+          # The JDK the committed runtime is built with, as in test.yml's android-runtime job and release.yml's check, so javac gives the same class files.
           java-version: '21'
       - name: Build the runtime
         run: .github/scripts/build-android-runtime.sh

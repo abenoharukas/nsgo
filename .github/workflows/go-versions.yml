@@ -1,16 +1,18 @@
 name: Go versions
 
-# Certifies the next Go minor without blocking a pull request, fails one on a
+# Certifies the next Go minor without blocking a pull request, fails on a
 # reachable vulnerability, and opens an issue when Go publishes a release the
-# floor must follow (docs/go-versions.md).
+# floor must follow (docs/go-versions.md). It runs daily and on main's pushes
+# that change the dependencies, never on a pull request, so it takes none of
+# the runners the organization's repositories share while pull requests wait.
 
 on:
-  pull_request:
-    # A draft starts no job: its skipped checks count as passed, and marking it ready for review starts them. Converting it back to a draft cancels a run in progress.
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
-  # The merge queue tests each pull request on top of the ones ahead of it before it lands on main.
-  merge_group:
-    types: [checks_requested]
+  push:
+    branches:
+      - main
+    paths:
+      - go.mod
+      - go.sum
   schedule:
     # Once a day, after Go's usual release hours in UTC.
     - cron: '41 5 * * *'
@@ -20,13 +22,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: go-versions-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: go-versions-${{ github.event_name }}-${{ github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   vulnerabilities:
     name: Vulnerabilities
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -35,15 +36,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
+        uses: ./.github/actions/setup-go
       - name: Check reachable vulnerabilities
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
-  # A pull request must not wait for a Go it does not use, so this runs on a
-  # schedule alone. The check vets every package the way check.yml does, and
+  # It runs on a schedule alone, not for a push. The check vets every package the way check.yml does, and
   # the tests cover the packages a language or standard library change reaches
   # without the native setup the Linux test jobs install.
   canary:

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds internal/platform/android/runtime's classes.dex and classes.jar with its build.sh on a CI runner, after installing the Android platform 36 and build-tools 36 the runner image lacks. test.yml's android job, release.yml's runtime check and android-runtime.yml share it, so all three build the runtime the same way; each sets up JDK 21 first.
+# Builds internal/platform/android/runtime's classes.dex and classes.jar with its build.sh on a CI runner, after installing the Android platform 36 and build-tools 36 the runner image lacks. test.yml's android-runtime job, release.yml's runtime check and android-runtime.yml share it, so all three build the runtime the same way; each sets up JDK 21 first.
 set -eu
 
 : "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK of the runner}"

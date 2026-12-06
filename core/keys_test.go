@@ -1197,6 +1197,30 @@ func TestKeysDownFollowsTheKeysHeld(t *testing.T) {
 	}
 }
 
+func TestKeyNamesAndPositionsChangeTogether(t *testing.T) {
+	var snapshots []string
+	h := newHost(t, Size{Width: 200, Height: 100}, func(cx *Scope) Node {
+		cx.Effect(func() {
+			snapshots = append(snapshots, fmt.Sprint(KeysDown(cx), "/", KeyCodesDown(cx)))
+		})
+		return View{}
+	})
+	h.commit()
+	snapshots = nil
+
+	for _, ev := range []driver.Event{
+		{Kind: driver.EventKeyDown, Text: "z", KeyCode: "KeyW"},
+		{Kind: driver.EventKeyDown, Text: "z", KeyCode: "KeyW", Repeat: true},
+		{Kind: driver.EventKeyUp, Text: "z", KeyCode: "KeyW"},
+	} {
+		h.tree.Dispatch(ev)
+	}
+	want := []string{"[z]/[KeyW]", "[]/[]"}
+	if !slices.Equal(snapshots, want) {
+		t.Fatalf("held key names/positions: got %q, want %q", snapshots, want)
+	}
+}
+
 // TestKeysDownFromAFrameAsksThePlatform holds a frame loop's first read, with nothing else changed, to commit the keymap that asks the platform for every key (#1046).
 func TestKeysDownFromAFrameAsksThePlatform(t *testing.T) {
 	var root *Scope

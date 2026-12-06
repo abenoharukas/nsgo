@@ -48,6 +48,9 @@ type InputConfig struct {
 	PasteBehavior core.PasteBehavior
 	// HideIndicator hides a multiline input's native scroll bar.
 	HideIndicator bool
+	// ReportTextCommands reports whether the input intercepts platform
+	// text-editing commands via Input.OnTextCommand.
+	ReportTextCommands bool
 }
 
 func inputConfig(c driver.InputConfig) InputConfig {
@@ -77,6 +80,7 @@ func inputConfig(c driver.InputConfig) InputConfig {
 		HideCaret:          c.HideCaret,
 		PasteBehavior:      c.PasteBehavior,
 		HideIndicator:      c.HideIndicator,
+		ReportTextCommands: c.ReportTextCommands,
 	}
 }
 

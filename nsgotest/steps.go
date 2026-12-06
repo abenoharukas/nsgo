@@ -922,6 +922,51 @@ func (a *App) Commit(selector, text string) {
 	a.Compose(selector, "")
 }
 
+// TextCommand sends a platform text-editing command (such as a macOS Cocoa
+// NSResponder selector like "deleteWordBackward:" or "moveToBeginningOfLine:")
+// to the input selector names, matching Input.OnTextCommand when no input
+// method composition is active.
+func (a *App) TextCommand(selector, command string) {
+	a.t.Helper()
+	a.step("textCommand(%s, %q)", selector, command)
+	v := a.Find(selector)
+	if v.Kind != KindInput {
+		a.t.Fatalf("nsgotest: %s: %s is not a text input", a.stepName, selector)
+	}
+	if !v.Input.ReportTextCommands || v.Composing != "" {
+		a.done()
+		return
+	}
+	a.dispatch(driver.Event{Kind: driver.EventTextCommand, ID: v.ID, Text: command})
+	a.done()
+}
+
+// macTextCommands maps standard macOS Cocoa Emacs key chords to the
+// NSResponder selectors AppKit's StandardKeyBinding.dict dispatches.
+var macTextCommands = map[string][]string{
+	"ctrl+a":       {"moveToBeginningOfParagraph:"},
+	"ctrl+e":       {"moveToEndOfParagraph:"},
+	"ctrl+f":       {"moveForward:"},
+	"ctrl+b":       {"moveBackward:"},
+	"ctrl+n":       {"moveDown:"},
+	"ctrl+p":       {"moveUp:"},
+	"ctrl+k":       {"deleteToEndOfParagraph:"},
+	"ctrl+y":       {"yank:"},
+	"ctrl+d":       {"deleteForward:"},
+	"ctrl+h":       {"deleteBackward:"},
+	"ctrl+t":       {"transpose:"},
+	"ctrl+o":       {"insertNewlineIgnoringFieldEditor:", "moveBackward:"},
+	"ctrl+v":       {"pageDown:"},
+	"ctrl+l":       {"centerSelectionInVisibleArea:"},
+	"ctrl+j":       {"insertNewlineIgnoringFieldEditor:"},
+	"ctrl+shift+a": {"moveToBeginningOfParagraphAndModifySelection:"},
+	"ctrl+shift+e": {"moveToEndOfParagraphAndModifySelection:"},
+	"ctrl+shift+f": {"moveForwardAndModifySelection:"},
+	"ctrl+shift+b": {"moveBackwardAndModifySelection:"},
+	"ctrl+shift+n": {"moveDownAndModifySelection:"},
+	"ctrl+shift+p": {"moveUpAndModifySelection:"},
+}
+
 // KeyCommand describes a titled keyboard binding.
 type KeyCommand struct {
 	Key, Title, Group string
@@ -1116,6 +1161,14 @@ func (a *App) press(key, code string) {
 	for _, v := range a.views {
 		if !v.Focused || v.Kind != KindInput || v.Input.Readonly || v.Input.Disabled {
 			continue
+		}
+		if v.Composing == "" && a.env != nil && a.env.OS == driver.OSMacOS && v.Input.ReportTextCommands {
+			if cmds := macTextCommands[k]; len(cmds) > 0 {
+				for _, cmd := range cmds {
+					a.dispatch(driver.Event{Kind: driver.EventTextCommand, ID: v.ID, Text: cmd})
+				}
+				return
+			}
 		}
 		if slices.Contains(names, "mod+a") {
 			if _, taken := a.menuShortcut(names); taken {

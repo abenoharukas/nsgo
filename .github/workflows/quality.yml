@@ -1,11 +1,10 @@
 name: Repository quality
 
-# Checks workflows, the install script, dependencies, backend duplication and the Android runtime artifacts.
+# Checks workflows, the install script, dependencies and backend duplication in the merge queue, which gates every change on them, and by hand. A pull request runs none of its jobs, so it takes no runner the organization's repositories share; it still starts the workflow, as the required check Workflow validation would otherwise never report and the pull request could not reach the queue, while a skipped job counts as passed. pr-triage.yml warns about the Android runtime's binaries.
 
 on:
   pull_request:
-    # A draft starts no job: its skipped checks count as passed, and marking it ready for review starts them. Converting it back to a draft cancels a run in progress.
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue tests each pull request on top of the ones ahead of it before it lands on main.
   merge_group:
     types: [checks_requested]
@@ -21,7 +20,7 @@ permissions:
 jobs:
   workflows:
     name: Workflow validation
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -42,7 +41,7 @@ jobs:
 
   install-script:
     name: Install script (${{ matrix.os }})
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     strategy:
       fail-fast: false
       matrix:
@@ -62,28 +61,29 @@ jobs:
 
   platform-duplicates:
     name: Shared backend code
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    # It compares the merge group with its base, the whole batch's change.
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      # Keep the shared cache for the full jobs; this one test runs cold.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false
+      - name: Fetch the merge group's base
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+        run: git fetch --no-tags --depth=1 origin "$BASE"
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
       - name: Find new duplicate backend functions
         env:
-          NSGO_PLATFORM_DUPLICATES_BASE: HEAD^1
+          NSGO_PLATFORM_DUPLICATES_BASE: ${{ github.event.merge_group.base_sha }}
         run: go tool nsgo test -run '^TestPlatformFunctionDuplicates$' ./internal/moduletest
 
   dependencies:
     name: Dependency review
-    # It compares a pull request's base and head; a push has nothing to compare.
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
+    # It compares the merge group with its base, the whole batch's change.
+    if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -92,29 +92,6 @@ jobs:
           persist-credentials: false
       - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
+          base-ref: ${{ github.event.merge_group.base_sha }}
+          head-ref: ${{ github.event.merge_group.head_sha }}
           fail-on-severity: high
-
-  android-runtime:
-    name: Android runtime binaries
-    # classes.dex and classes.jar, rebuilt from main, are committed only in a release's chore/release-X.Y.Z pull request, which tools/changelog release fills, or a bot/android-runtime one; one from anywhere else makes every other Android pull request conflict, as Git cannot merge binaries.
-    if: github.event_name == 'pull_request' && !github.event.pull_request.draft
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # The merge commit and its first parent, the base: their difference is what the pull request changes.
-          fetch-depth: 2
-      - name: Check the pull request leaves the runtime's binaries alone
-        env:
-          BOT: ${{ github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'bot/android-runtime' || startsWith(github.head_ref, 'chore/release-')) }}
-        run: |
-          set -euo pipefail
-          [ "$BOT" = true ] && exit 0
-          runtime=internal/platform/android/runtime
-          changed=$(git diff --name-only HEAD^1 HEAD -- "$runtime/classes.dex" "$runtime/classes.jar" | tr '\n' ' ')
-          if [ -n "$changed" ]; then
-            # A warning while pull requests opened before this check still carry the binaries; it becomes an error once they have merged or dropped them.
-            echo "::warning::This pull request changes ${changed}which a release's changelog pull request or a bot/android-runtime one rebuilds after merge. Drop them with: git checkout origin/main -- $runtime/classes.dex $runtime/classes.jar"
-          fi

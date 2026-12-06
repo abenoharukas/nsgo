@@ -2,21 +2,20 @@ name: Conflict label
 
 # Labels pull requests that conflict with their base branch and removes the label once the conflict is resolved.
 #
-# A pull request's own push checks only that pull request, one read and at most one label edit. A scheduled run checks every open pull request, so a push to main reaches the others within fifteen minutes without every push and every pull request synchronize scanning all of them. That scan is what exhausted the installation's API rate limit and made the main runs of CodeQL and Pages fail.
+# A scheduled run checks every open pull request, so a push to main or to a pull request shows within fifteen minutes. It does not run on each pull request's push, which would take one of the runners the organization's repositories share every time, and never on main's pushes: scanning every pull request on each of those is what exhausted the installation's API rate limit and made the main runs of CodeQL and Pages fail.
 #
 # Whether a pull request conflicts is GitHub's mergeable field. Right after a push it may still be null while GitHub computes it in the background; the job reads it again a few times and leaves what stays unknown to the next run.
 #
-# pull_request_target gives fork pull requests a write token for labels; the job never checks out or runs a pull request's code and only calls GitHub's API.
+# The job never checks out or runs a pull request's code and only calls GitHub's API.
 
 on:
   schedule:
     - cron: "*/15 * * * *"
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_dispatch:
 
 concurrency:
-  # A pull request's run and the schedule's run are separate: only the newest schedule matters, and a pull request's older run is replaced by its next event.
-  group: conflict-label-${{ github.event_name == 'pull_request_target' && format('pr-{0}', github.event.pull_request.number) || 'schedule' }}
+  # Only the newest run matters.
+  group: conflict-label
   cancel-in-progress: true
 
 permissions:
@@ -33,7 +32,6 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       LABEL: conflict
-      PR_NUMBER: ${{ github.event.pull_request.number }}
     steps:
       - name: Ensure the label exists
         run: gh label create "$LABEL" --color B60205 --description "Conflicts with the base branch; resolve it first" --force
@@ -65,17 +63,12 @@ jobs:
               echo "#$number: mergeable state not computed yet; leaving it to the next run"
             fi
           }
-          if [ "$GITHUB_EVENT_NAME" = pull_request_target ] && [ -n "$PR_NUMBER" ]; then
-            # The pull request's own push or label pass touches only it.
-            label_pr "$PR_NUMBER"
-          else
-            # The schedule catches pull requests a push to main made conflict.
-            for attempt in 1 2 3 4; do
-              numbers=$(gh pr list --state open --limit 500 --json number --jq '.[].number') && break
-              [ "$attempt" = 4 ] && exit 1
-              sleep 10
-            done
-            while read -r number; do
-              [ -n "$number" ] && label_pr "$number"
-            done <<< "$numbers"
-          fi
+          # Every open pull request, as a push to main or to any of them may have changed whether it conflicts.
+          for attempt in 1 2 3 4; do
+            numbers=$(gh pr list --state open --limit 500 --json number --jq '.[].number') && break
+            [ "$attempt" = 4 ] && exit 1
+            sleep 10
+          done
+          while read -r number; do
+            [ -n "$number" ] && label_pr "$number"
+          done <<< "$numbers"

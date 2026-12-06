@@ -1,6 +1,6 @@
 name: Check
 
-# Checks Go formatting and builds and vets every target; test.yml runs the tests. The Apple job skips a pull request that cannot affect Apple's targets (apple-changes.yml).
+# Checks Go formatting and builds and vets every target; test.yml runs the tests. A pull request runs one Linux job, Build and vet, which checks the formatting and vets every target but Apple's, the host's packages with their tests, Android host development and an app built by the Go minor below the floor. Apple's targets need cgo against Xcode's SDKs, so a Mac vets them in the merge queue, by hand and for a release, skipping a change that cannot affect them (changes.yml).
 on:
   pull_request:
     # A draft starts no job: its skipped checks count as passed, and marking it ready for review starts them. Converting it back to a draft cancels a run in progress.
@@ -19,13 +19,15 @@ permissions:
 
 jobs:
   changes:
-    name: Apple changes
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    uses: ./.github/workflows/apple-changes.yml
+    name: Changes
+    # Only the Apple job reads it, and a pull request never runs that.
+    if: ${{ github.event_name != 'pull_request' }}
+    uses: ./.github/workflows/changes.yml
 
+  # The required check Go formatting. A pull request skips it, which counts as passed, as Build and vet checks the formatting first; the merge queue runs it.
   format:
     name: Go formatting
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -47,89 +49,45 @@ jobs:
             exit 1
           fi
 
-  # go tool nsgo check -target all names the targets a Mac with Go and Xcode builds (cmd/nsgo/build.go, goAndXcodeTargets), and Apple's need cgo against Xcode's SDKs, which Linux has none of. So Linux vets the rest and a Mac only Apple's, side by side; a target added to cmd/nsgo/build.go's targets joins one of the two lists here.
-  # The list is split in two so two 4-core runners vet it at once, and the job
-  # below, named as the required check, passes only when every part did.
-  check-targets-a:
-    name: Build and vet (targets A)
+  # The required check Build and vet. go tool nsgo check -target all names the targets a Mac with Go and Xcode builds (cmd/nsgo/build.go, goAndXcodeTargets), and Apple's need cgo against Xcode's SDKs, which Linux has none of. So this job vets the rest and the apple job below only Apple's; a target added to cmd/nsgo/build.go's targets joins one of the two lists.
+  check:
+    name: Build and vet
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+        uses: ./.github/actions/setup-go
+      - name: Check tracked Go files are formatted
+        shell: bash
+        run: |
+          unformatted=$(git ls-files -z -- '*.go' | xargs -0 -r gofmt -l)
+          if [ -n "$unformatted" ]; then
+            printf '%s\n' "$unformatted"
+            exit 1
+          fi
       # The nested module check takes seconds, so it runs before the vet.
-      # A stale go.mod then fails the job in a minute, not after five.
+      # A stale go.mod then fails the job in a minute, not after the vet.
       - name: Check the benchmark module
         run: go list -mod=readonly ./...
         working-directory: benchmark
-      - name: Build and vet five targets
-        run: go tool nsgo check -target macos_arm64,windows_x64,linux_x64,web,tui -jobs 2
-
-  check-targets-b:
-    name: Build and vet (targets B)
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
-      - name: Build and vet five targets
-        run: go tool nsgo check -target macos_x64,windows_arm64,linux_arm64,android_arm64,harmonyos -jobs 2
-
-  # The Android host tags build a different set of packages, so they vet on a
-  # runner of their own rather than after the other ten targets.
-  check-android-host:
-    name: Build and vet (Android host)
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: go.sum
+      - name: Vet the host's packages and their tests
+        run: go tool nsgo check
+      - name: Build and vet every target but Apple's
+        run: go tool nsgo check -target macos_arm64,windows_x64,linux_x64,web,tui,macos_x64,windows_arm64,linux_arm64,android_arm64,harmonyos -jobs 2
+      # The Android host tags build a different set of packages.
       - name: Build and vet Android host development
         env:
           GOFLAGS: -tags=nsgodev,nsgoandroidhost
         run: go tool nsgo check -target macos_arm64,linux_x64,windows_x64 -jobs 2
-
-  # An app's go.mod declares the floor, as nsgo init writes it, so an install
-  # older than the floor builds by selecting it. This repeats that on the
-  # minor below the floor, where a change that only the floor's toolchain
-  # compiles fails.
-  older-consumer:
-    name: Older consumer
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      # An app's go.mod declares the floor, as nsgo init writes it, so an install
+      # older than the floor builds by selecting it. This repeats that on the
+      # minor below the floor, where a change that only the floor's toolchain
+      # compiles fails. It comes last, as it installs another Go.
       - name: Name the floor and the minor below it
         id: floor
         run: |
@@ -178,34 +136,10 @@ jobs:
           fi
           echo "The install $running built with $built, the floor."
 
-  # The required check: it passes only when every part of the build and vet
-  # passed. It runs whatever happened before it, as a skipped required check
-  # would count as passed.
-  check:
-    name: Build and vet
-    needs: [check-targets-a, check-targets-b, check-android-host, older-consumer]
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Require every part to pass
-        env:
-          TARGETS_A: ${{ needs.check-targets-a.result }}
-          TARGETS_B: ${{ needs.check-targets-b.result }}
-          ANDROID_HOST: ${{ needs.check-android-host.result }}
-          OLDER_CONSUMER: ${{ needs.older-consumer.result }}
-        run: |
-          for result in "$TARGETS_A" "$TARGETS_B" "$ANDROID_HOST" "$OLDER_CONSUMER"; do
-            if [ "$result" != "success" ]; then
-              echo "::error::A part of Build and vet did not pass: $result."
-              exit 1
-            fi
-          done
-
   apple:
     name: Build and vet (Apple)
     needs: changes
-    # Runs only in the merge queue, by hand and for a release, never on a pull request: a public repository gets few macOS runners, and pull request runs queued ahead of merge groups made every group time out. A skipped job counts as passed, so the pull request still reaches the queue, and an Apple failure there removes it from the batch. In the queue it still skips a change that cannot affect Apple's targets (apple-changes.yml); a failed changes job runs it.
+    # Runs only in the merge queue, by hand and for a release, never on a pull request: a public repository gets few macOS runners, and pull request runs queued ahead of merge groups made every group time out. A skipped job counts as passed, so the pull request still reaches the queue, and an Apple failure there removes it from the batch. In the queue it still skips a change that cannot affect Apple's targets (changes.yml); a failed changes job runs it.
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.apple != 'false' }}
     runs-on: macos-15
     timeout-minutes: 30
@@ -215,9 +149,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: true
+        uses: ./.github/actions/setup-go
       - name: Build and vet iOS, tvOS and watchOS
         run: go tool nsgo check -target ios,ios_simulator,tvos,tvos_simulator,watchos,watchos_simulator

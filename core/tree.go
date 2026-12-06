@@ -780,6 +780,7 @@ type inputNode struct {
 	caret       func(CaretEvent)
 	paste       func(PasteEvent)
 	editAction  func(EditAction)
+	textCommand func(string)
 	// measured is what a multiline field is measured with: its value, or
 	// its placeholder while empty; sized the value's text, for
 	// OnContentSizeChange.
@@ -2458,14 +2459,14 @@ func (t *Tree) mountInput(cx *Scope, parent *node, v Input) {
 	t.setRef(n, v.Ref)
 	in := &inputNode{valueFn: v.Value, value: v.DefaultValue, autoFocus: v.AutoFocus, accessory: v.InputAccessoryViewID,
 		selection: v.OnSelectionChange, keyPress: v.OnKeyPress, composition: v.OnCompositionChange,
-		contentSize: v.OnContentSizeChange, caret: v.OnCaretMove, paste: v.OnPaste, editAction: v.OnEditAction,
+		contentSize: v.OnContentSizeChange, caret: v.OnCaretMove, paste: v.OnPaste, editAction: v.OnEditAction, textCommand: v.OnTextCommand,
 		noScale: v.NoFontScaling, maxScale: v.MaxFontSizeMultiplier,
 		ownBar: v.Bar, hideIndicator: v.HideIndicator, onScroll: v.OnScroll}
 	in.config = driver.InputConfig{Placeholder: v.Placeholder, Masked: v.Masked, Readonly: v.Readonly, KeyboardType: v.KeyboardType,
 		Multiline: v.Multiline, MaxLength: max(v.MaxLength, 0), SubmitBehavior: v.SubmitBehavior, ReturnKey: v.ReturnKeyType,
 		AutoCapitalize: v.AutoCapitalize, NoAutoCorrect: v.NoAutoCorrect, AutoComplete: v.AutoComplete,
 		KeyboardAppearance: v.IOS.KeyboardAppearance, HideCaret: v.HideCaret, HideIndicator: v.Multiline && v.HideIndicator,
-		PasteBehavior: v.PasteBehavior}
+		PasteBehavior: v.PasteBehavior, ReportTextCommands: v.OnTextCommand != nil}
 	n.ownExtra().input = in
 	in.suggest = v.Suggest
 	if in.suggest != nil {
@@ -3080,6 +3081,13 @@ func (t *Tree) Dispatch(ev driver.Event) {
 			fn := in.editAction
 			act := EditAction(ev.Count)
 			t.within(n.owner, func() { fn(act) })
+		}
+	case driver.EventTextCommand:
+		if in := n.input; in != nil && in.textCommand != nil {
+			t.activated = n.owner
+			fn := in.textCommand
+			cmd := ev.Text
+			t.within(n.owner, func() { fn(cmd) })
 		}
 	case driver.EventPan:
 		if t.devDrawn != nil {

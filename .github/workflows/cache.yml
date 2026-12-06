@@ -1,0 +1,145 @@
+name: Cache
+
+# Saves on main the caches every pull request and merge group restores (.github/actions): Go's modules and build cache for Linux, Windows and macOS, the Linux test packages' .deb files and the release archives nsgo build packages. A run can read only the caches its own branch or main saved, so test.yml and check.yml never save one: before this workflow, every pull request saved its own on Windows and macOS, which main had none of, and those filled the repository's 10 GB and evicted each other.
+#
+# It runs daily, so the build cache follows main's code, on main's pushes that change what a cache is keyed on, and by hand. Each job then deletes main's older caches of its kind, which no run restores once a newer one exists.
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - go.mod
+      - go.sum
+      - cmd/nsgo/updates.go
+      - cmd/nsgo/appimage.go
+      - .github/actions/**
+      - .github/workflows/cache.yml
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: cache
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go (${{ matrix.os }})
+    if: github.ref == 'refs/heads/main'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # Deleting main's older caches.
+      actions: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+      - name: Name the Go caches
+        id: paths
+        shell: bash
+        run: |
+          echo "mod=$(go env GOMODCACHE)" >> "$GITHUB_OUTPUT"
+          echo "build=$(go env GOCACHE)" >> "$GITHUB_OUTPUT"
+      # Vetting compiles every package and its tests' dependencies, which is most of what the test jobs build.
+      - name: Vet the host's packages
+        run: go tool nsgo check
+      # Build and vet in check.yml vets these on Linux.
+      - name: Build and vet every target but Apple's
+        if: runner.os == 'Linux'
+        run: go tool nsgo check -target macos_arm64,windows_x64,linux_x64,web,tui,macos_x64,windows_arm64,linux_arm64,android_arm64,harmonyos -jobs 2
+      - name: Build and vet Android host development
+        if: runner.os == 'Linux'
+        env:
+          GOFLAGS: -tags=nsgodev,nsgoandroidhost
+        run: go tool nsgo check -target macos_arm64,linux_x64,windows_x64 -jobs 2
+      - name: Save the Go caches
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.paths.outputs.mod }}
+            ${{ steps.paths.outputs.build }}
+          key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+      - name: Delete main's older Go caches
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PREFIX: go-${{ runner.os }}-${{ runner.arch }}-
+          KEEP: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('go.mod', 'go.sum') }}-${{ github.sha }}
+        run: |
+          set -euo pipefail
+          gh cache list --ref refs/heads/main --key "$PREFIX" --limit 100 --json id,key --jq '.[] | "\(.id) \(.key)"' | while read -r id key; do
+            if [ "$key" != "$KEEP" ]; then
+              gh cache delete "$id"
+            fi
+          done
+
+  linux:
+    name: Linux packages and pinned downloads
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+      - name: Download the Linux test packages
+        id: apt
+        uses: ./.github/actions/apt
+        with:
+          download-only: true
+      - name: Save the Linux test packages
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/nsgo-apt
+          key: ${{ steps.apt.outputs.key }}
+      - name: Download the pinned release archives
+        run: |
+          set -euo pipefail
+          mkdir -p "$NSGO_DOWNLOADS_DIR"
+          go tool nsgo fetch -target linux,macos,windows | while IFS=$'\t' read -r name url sum; do
+            if ! echo "$sum  $NSGO_DOWNLOADS_DIR/$name" | sha256sum -c --status - 2>/dev/null; then
+              curl -fsSL --retry 3 -o "$NSGO_DOWNLOADS_DIR/$name" "$url"
+              echo "$sum  $NSGO_DOWNLOADS_DIR/$name" | sha256sum -c -
+            fi
+          done
+      - name: Save the pinned downloads
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ../nsgo-downloads
+          key: nsgo-downloads-${{ hashFiles('cmd/nsgo/updates.go', 'cmd/nsgo/appimage.go') }}
+          enableCrossOsArchive: true
+      - name: Delete main's older package caches
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          APT: ${{ steps.apt.outputs.key }}
+          DOWNLOADS: nsgo-downloads-${{ hashFiles('cmd/nsgo/updates.go', 'cmd/nsgo/appimage.go') }}
+        run: |
+          set -euo pipefail
+          for prefix in apt- nsgo-downloads-; do
+            gh cache list --ref refs/heads/main --key "$prefix" --limit 100 --json id,key --jq '.[] | "\(.id) \(.key)"' | while read -r id key; do
+              if [ "$key" != "$APT" ] && [ "$key" != "$DOWNLOADS" ]; then
+                gh cache delete "$id"
+              fi
+            done
+          done

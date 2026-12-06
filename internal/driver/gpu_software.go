@@ -3806,6 +3806,22 @@ func (vm *irVM) evalExpr(e shaderir.Expr) irVal {
 			return out
 		case shaderir.NotOp:
 			return irVal{typ: shaderir.Type{Main: shaderir.Bool}, b: !x.b}
+		case shaderir.ComplementOp:
+			out := irVal{typ: x.typ}
+			n := max(x.typ.VectorElementCount(), 1)
+			switch x.typ.Scalar() {
+			case shaderir.Int:
+				for k := range n {
+					out.i[k] = ^x.i[k]
+					out.f[k] = float32(out.i[k])
+				}
+			case shaderir.Uint:
+				for k := range n {
+					out.u[k] = ^x.u[k]
+					out.f[k] = float32(out.u[k])
+				}
+			}
+			return out
 		}
 	case shaderir.Binary:
 		return vm.evalBinary(e.Op, vm.evalExpr(e.Exprs[0]), vm.evalExpr(e.Exprs[1]))

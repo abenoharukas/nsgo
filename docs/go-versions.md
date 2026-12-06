@@ -36,11 +36,9 @@ A move changes this table, `go.mod`, `benchmark/go.mod`, the fixture modules und
 | Check | Where | What it proves |
 |-------|-------|----------------|
 | Older consumer | `check.yml`, inside the required `Build and vet` | an app that declares the floor builds on an install one minor older, which selects the floor through `GOTOOLCHAIN` |
-| Vulnerabilities | `go-versions.yml`, every pull request and daily | `govulncheck` finds no reachable known vulnerability |
+| Vulnerabilities | `go-versions.yml`, daily and on main's pushes that change `go.mod` or `go.sum` | `govulncheck` finds no reachable known vulnerability |
 | Go canary | `go-versions.yml`, daily | the newest stable Go vets and tests NSGo while it is newer than the floor, without blocking a pull request |
 | Go release watch | `go-versions.yml`, daily | an issue opens for a patch of the floor's minor and for a newer minor, and is retitled when a newer release replaces the one it names, so nobody has to watch go.dev |
-
-Making `Vulnerabilities` a required check is a branch protection change outside a pull request.
 
 ## Review
 

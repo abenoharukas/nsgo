@@ -306,6 +306,8 @@ const (
 	EventTrayVisible
 	// EventIdleTime answers ItemIdleTime Count. Finished reports availability, and Duration is the time since the user's last input in any app. It has no EventMask bit.
 	EventIdleTime
+	// EventTextCommand carries a platform text-editing command name (such as a Cocoa NSResponder selector like "moveToBeginningOfParagraph:" or "deleteToEndOfParagraph:") in Text for input ID whose InputConfig.ReportTextCommands is set. It has no EventMask bit.
+	EventTextCommand
 )
 
 // SharedItem is text or a file copied from an incoming share.

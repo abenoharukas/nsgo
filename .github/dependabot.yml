@@ -1,8 +1,8 @@
-# Every third-party action in .github/workflows is pinned to a commit SHA, which nobody updates by hand; Dependabot keeps those pins current. Go modules and the website's Bun packages come as one grouped pull request per ecosystem for minor and patch releases, so a monthly sweep stays reviewable, while each major version arrives on its own.
+# Every third-party action in .github/workflows and .github/actions is pinned to a commit SHA, which nobody updates by hand; Dependabot keeps those pins current. Go modules and the website's Bun packages come as one grouped pull request per ecosystem for minor and patch releases, so a monthly sweep stays reviewable, while each major version arrives on its own.
 version: 2
 updates:
   - package-ecosystem: github-actions
-    directory: /
+    directories: [/, /.github/actions/*]
     schedule:
       interval: weekly
     commit-message:

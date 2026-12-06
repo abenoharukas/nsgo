@@ -1,10 +1,10 @@
 name: Pull request triage
 
-# Path labels, a Conventional Commit title check, a size label and a local CI label for every pull request, forks included.
+# Path labels, a Conventional Commit title check, a size label, a local CI label and a warning about the Android runtime's binaries for every pull request, forks included, in two jobs, so each push or edit takes few of the runners the organization's repositories share.
 #
-# pull_request_target runs with a write token so that fork pull requests can be labelled, and in exchange it must never check out or run the pull request's code. No job here checks anything out: the labeler reads .github/labeler.yml from the base branch through the API, the title reaches its script only through the environment, never through ${{ }} interpolation, and the local CI job reads the body through the API.
+# pull_request_target runs with a write token so that fork pull requests can be labelled, and in exchange it must never check out or run the pull request's code. No job here checks anything out: the labeler reads .github/labeler.yml from the base branch through the API, the title reaches its script only through the environment, never through ${{ }} interpolation, and the local CI step reads the body and the binaries step the changed files through the API.
 #
-# The title check is a required status check, so it also has to report on the merge queue's merge_group event. A merge group has no pull request title to read; the title was already checked on the pull request, and editing it there re-runs the check, so the job passes without doing anything there, and the label jobs do not run at all.
+# The title check is a required status check, so it also has to report on the merge queue's merge_group event. A merge group has no pull request title to read; the title was already checked on the pull request, and editing it there re-runs the check, so the job passes without doing anything there, and the labels job does not run at all.
 
 on:
   pull_request_target:
@@ -13,9 +13,9 @@ on:
     types: [checks_requested]
 
 concurrency:
-  # Editing the title or body must not cancel the path and size jobs of a new push; each kind still replaces its own older run.
+  # Every run reads the live pull request and does all of the work, so the newest push or edit replaces an older run whatever it was: a push and the body edit that declares its local CI arrive together, and the last run must be the one that labels it.
   # A merge group has no pull request number; its own gh-readonly-queue ref keeps it from cancelling another group's run.
-  group: pr-triage-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'edited' || 'head' }}
+  group: pr-triage-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -24,96 +24,22 @@ permissions:
   pull-requests: write
 
 jobs:
-  paths:
-    name: Path labels
-    # An edit of the title or body cannot change which files the pull request touches.
-    if: github.event_name == 'pull_request_target' && github.event.action != 'edited'
+  # The labeler writes the whole label set, so the steps that add a label run after it, and the title job after this one.
+  labels:
+    name: Labels
+    # A merge group has no body or head of its own: the labels were set when the pull request was reviewed.
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
+      - name: Label the paths
+        uses: actions/labeler@bf12e9b00b37c5c0ca2b87b79b2daf7891dbda13 # v7.0.0
         with:
           # Keep labels a maintainer added by hand; "documentation" in particular may come from a docs: title too.
           sync-labels: false
 
-  # The labeler writes the whole label set, so every job that adds a label runs after it. !cancelled() keeps them running when paths is skipped for an edit or the merge queue.
-  title:
-    name: Conventional title
-    needs: paths
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      # The job itself runs on merge_group so the required check reports success there.
-      - name: Pass in the merge queue
-        if: github.event_name == 'merge_group'
-        run: echo "The title was checked on the pull request."
-      - if: github.event_name == 'pull_request_target'
+      - name: Label the size
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        env:
-          TITLE: ${{ github.event.pull_request.title }}
-        with:
-          script: |
-            // A squash merge uses the pull request's title as the commit subject, so the title is what lands in main's history.
-            const marker = '<!-- pr-triage:title -->';
-            const pattern = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\s]+\))?(!)?: \S/;
-            const typeLabels = { feat: 'enhancement', fix: 'bug' };
-            const title = process.env.TITLE;
-            const { owner, repo } = context.repo;
-            const issue_number = context.payload.pull_request.number;
-
-            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
-            const previous = comments.find((c) => c.user.type === 'Bot' && c.body.includes(marker));
-            const match = pattern.exec(title);
-
-            if (!match) {
-              const body = [
-                marker,
-                "This pull request's title is not a Conventional Commit. A squash merge uses the title as the commit subject, so please write it as `type(scope): summary`, for example:",
-                '',
-                '- `fix(linux): keep the caret after a paste`',
-                '- `feat(ui): add a rating component`',
-                '- `docs: explain how to run the gallery on Android`',
-                '',
-                'Types: `feat` `fix` `docs` `style` `refactor` `perf` `test` `build` `ci` `chore` `revert`. Mark a breaking change with `!` before the colon. This comment goes away once the title is fixed.',
-              ].join('\n');
-              if (previous) {
-                await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body });
-              } else {
-                await github.rest.issues.createComment({ owner, repo, issue_number, body });
-              }
-              core.setFailed(`Title is not a Conventional Commit: ${title}`);
-              return;
-            }
-
-            if (previous) {
-              await github.rest.issues.deleteComment({ owner, repo, comment_id: previous.id });
-            }
-
-            // Keep one type label in step with the title, so retitling feat to fix does not leave "enhancement" behind; "breaking" follows the "!" marker the same way. Read the live labels rather than the payload's, as the size job explains.
-            const live = await github.paginate(github.rest.issues.listLabelsOnIssue, { owner, repo, issue_number, per_page: 100 });
-            const current = new Set(live.map((l) => l.name));
-            const wanted = new Set();
-            if (typeLabels[match[1]]) wanted.add(typeLabels[match[1]]);
-            if (match[3]) wanted.add('breaking');
-            for (const name of [...Object.values(typeLabels), 'breaking']) {
-              if (current.has(name) && !wanted.has(name)) {
-                await github.rest.issues.removeLabel({ owner, repo, issue_number, name });
-              }
-            }
-            const add = [...wanted].filter((name) => !current.has(name));
-            if (add.length) {
-              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: add });
-            }
-
-  size:
-    name: Size label
-    needs: paths
-    if: ${{ !cancelled() && github.event_name == 'pull_request_target' && github.event.action != 'edited' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             // Lock files and generated code stay out of the count: a dependency bump that rewrites go.sum or a regenerated icon pack is still a small review.
@@ -138,20 +64,10 @@ jobs:
             if (!current.includes(label)) {
               await github.rest.issues.addLabels({ owner, repo, issue_number: pull_number, labels: [label] });
             }
-
-  local-ci:
-    name: Local CI label
-    needs: paths
-    # A merge group has no body or head of its own: the labels were set when the pull request was reviewed. Bots such as Dependabot do not fill the template, so they get no label and no comment.
-    if: ${{ !cancelled() && github.event_name == 'pull_request_target' && github.event.pull_request.user.type != 'Bot' }}
-    # Unlike the workflow's group, this one does not split edited runs from head runs: a push and the body edit that declares it arrive together, and the last run, which reads the live pull request, must be the one that labels it.
-    concurrency:
-      group: pr-triage-local-ci-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      - name: Label the local CI declaration
+        # Bots such as Dependabot do not fill the template, so they get no label and no comment.
+        if: github.event.pull_request.user.type != 'Bot'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         with:
           script: |
             // The block describes a run this job cannot see, so it decides how closely a maintainer reads the pull request, never whether a required check may pass.
@@ -286,4 +202,88 @@ jobs:
               if (previous.body !== text) await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body: text });
             } else {
               await github.rest.issues.createComment({ owner, repo, issue_number, body: text });
+            }
+      - name: Warn about the Android runtime's binaries
+        # classes.dex and classes.jar, rebuilt from main, are committed only in a release's chore/release-X.Y.Z pull request, which tools/changelog release fills, or a bot/android-runtime one; one from anywhere else makes every other Android pull request conflict, as Git cannot merge binaries.
+        if: ${{ !(github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'bot/android-runtime' || startsWith(github.head_ref, 'chore/release-'))) }}
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const runtime = 'internal/platform/android/runtime';
+            const binaries = [`${runtime}/classes.dex`, `${runtime}/classes.jar`];
+            const { owner, repo } = context.repo;
+            const files = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: context.payload.pull_request.number, per_page: 100 });
+            const changed = files.map((f) => f.filename).filter((name) => binaries.includes(name));
+            if (changed.length) {
+              // A warning while pull requests opened before this check still carry the binaries; it becomes an error once they have merged or dropped them.
+              core.warning(`This pull request changes ${changed.join(' and ')}, which a release's changelog pull request or a bot/android-runtime one rebuilds after merge. Drop them with: git checkout origin/main -- ${binaries.join(' ')}`);
+            }
+
+  title:
+    name: Conventional title
+    needs: labels
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # The job itself runs on merge_group so the required check reports success there.
+      - name: Pass in the merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "The title was checked on the pull request."
+      - if: github.event_name == 'pull_request_target'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+        with:
+          script: |
+            // A squash merge uses the pull request's title as the commit subject, so the title is what lands in main's history.
+            const marker = '<!-- pr-triage:title -->';
+            const pattern = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(\([^()\s]+\))?(!)?: \S/;
+            const typeLabels = { feat: 'enhancement', fix: 'bug' };
+            const title = process.env.TITLE;
+            const { owner, repo } = context.repo;
+            const issue_number = context.payload.pull_request.number;
+
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 });
+            const previous = comments.find((c) => c.user.type === 'Bot' && c.body.includes(marker));
+            const match = pattern.exec(title);
+
+            if (!match) {
+              const body = [
+                marker,
+                "This pull request's title is not a Conventional Commit. A squash merge uses the title as the commit subject, so please write it as `type(scope): summary`, for example:",
+                '',
+                '- `fix(linux): keep the caret after a paste`',
+                '- `feat(ui): add a rating component`',
+                '- `docs: explain how to run the gallery on Android`',
+                '',
+                'Types: `feat` `fix` `docs` `style` `refactor` `perf` `test` `build` `ci` `chore` `revert`. Mark a breaking change with `!` before the colon. This comment goes away once the title is fixed.',
+              ].join('\n');
+              if (previous) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: previous.id, body });
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number, body });
+              }
+              core.setFailed(`Title is not a Conventional Commit: ${title}`);
+              return;
+            }
+
+            if (previous) {
+              await github.rest.issues.deleteComment({ owner, repo, comment_id: previous.id });
+            }
+
+            // Keep one type label in step with the title, so retitling feat to fix does not leave "enhancement" behind; "breaking" follows the "!" marker the same way. Read the live labels rather than the payload's, as the size job explains.
+            const live = await github.paginate(github.rest.issues.listLabelsOnIssue, { owner, repo, issue_number, per_page: 100 });
+            const current = new Set(live.map((l) => l.name));
+            const wanted = new Set();
+            if (typeLabels[match[1]]) wanted.add(typeLabels[match[1]]);
+            if (match[3]) wanted.add('breaking');
+            for (const name of [...Object.values(typeLabels), 'breaking']) {
+              if (current.has(name) && !wanted.has(name)) {
+                await github.rest.issues.removeLabel({ owner, repo, issue_number, name });
+              }
+            }
+            const add = [...wanted].filter((name) => !current.has(name));
+            if (add.length) {
+              await github.rest.issues.addLabels({ owner, repo, issue_number, labels: add });
             }

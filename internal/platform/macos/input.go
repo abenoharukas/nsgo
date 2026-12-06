@@ -825,6 +825,76 @@ func (in *input) shouldChange(tv objc.ID, r apple.NSRange, repl objc.ID) bool {
 	return false
 }
 
+// textCommandSelectors maps macOS NSResponder text-editing selectors to their
+// canonical selector names for inputs that handle text commands themselves
+// (InputConfig.ReportTextCommands, such as base/richeditor's hidden sink).
+var textCommandSelectors = sync.OnceValue(func() map[objc.SEL]string {
+	names := []string{
+		"moveForward:",
+		"moveBackward:",
+		"moveRight:",
+		"moveLeft:",
+		"moveForwardAndModifySelection:",
+		"moveBackwardAndModifySelection:",
+		"moveRightAndModifySelection:",
+		"moveLeftAndModifySelection:",
+		"moveUp:",
+		"moveDown:",
+		"moveUpAndModifySelection:",
+		"moveDownAndModifySelection:",
+		"moveWordForward:",
+		"moveWordBackward:",
+		"moveWordRight:",
+		"moveWordLeft:",
+		"moveWordForwardAndModifySelection:",
+		"moveWordBackwardAndModifySelection:",
+		"moveWordRightAndModifySelection:",
+		"moveWordLeftAndModifySelection:",
+		"moveToBeginningOfParagraph:",
+		"moveToEndOfParagraph:",
+		"moveToBeginningOfParagraphAndModifySelection:",
+		"moveToEndOfParagraphAndModifySelection:",
+		"moveToBeginningOfLine:",
+		"moveToEndOfLine:",
+		"moveToLeftEndOfLine:",
+		"moveToRightEndOfLine:",
+		"moveToBeginningOfLineAndModifySelection:",
+		"moveToEndOfLineAndModifySelection:",
+		"moveToLeftEndOfLineAndModifySelection:",
+		"moveToRightEndOfLineAndModifySelection:",
+		"moveToBeginningOfDocument:",
+		"moveToEndOfDocument:",
+		"moveToBeginningOfDocumentAndModifySelection:",
+		"moveToEndOfDocumentAndModifySelection:",
+		"pageUp:",
+		"pageDown:",
+		"scrollPageUp:",
+		"scrollPageDown:",
+		"pageUpAndModifySelection:",
+		"pageDownAndModifySelection:",
+		"deleteBackward:",
+		"deleteBackwardByDecomposingPreviousCharacter:",
+		"deleteForward:",
+		"deleteWordBackward:",
+		"deleteWordForward:",
+		"deleteToBeginningOfLine:",
+		"deleteToBeginningOfParagraph:",
+		"deleteToEndOfLine:",
+		"deleteToEndOfParagraph:",
+		"yank:",
+		"transpose:",
+		"insertNewlineIgnoringFieldEditor:",
+		"insertLineBreak:",
+		"selectAll:",
+		"centerSelectionInVisibleArea:",
+	}
+	m := make(map[objc.SEL]string, len(names))
+	for _, name := range names {
+		m[sel(name)] = name
+	}
+	return m
+})
+
 // command handles the editor's key binding commands: Return, line
 // breaks, Escape, Tab and Backspace. It returns whether it handled one.
 func (in *input) command(tv objc.ID, cmd objc.SEL) bool {
@@ -832,6 +902,38 @@ func (in *input) command(tv objc.ID, cmd objc.SEL) bool {
 		return false
 	}
 	const shift = 1 << 17
+	if in.fs.Config.ReportTextCommands {
+		hasMarked := objc.Send[bool](tv, selHasMarkedText)
+		switch cmd {
+		case selInsertNewline:
+			if hasMarked {
+				in.commitMarked(tv)
+				return true
+			}
+			insert, blur := in.fs.Return(in.text(), in.keyMods&shift != 0)
+			if insert {
+				return false
+			}
+			if blur {
+				in.unfocus()
+			}
+			return true
+		case selInsertNLIgnore, selInsertLineBreak:
+			if hasMarked {
+				in.commitMarked(tv)
+				return true
+			}
+		}
+		if hasMarked {
+			return false
+		}
+		if name := textCommandSelectors()[cmd]; name != "" {
+			if in.fs.Dispatch != nil {
+				in.fs.Dispatch(driver.Event{Kind: driver.EventTextCommand, ID: in.fs.ID, Text: name})
+			}
+			return true
+		}
+	}
 	switch cmd {
 	case selInsertNewline:
 		if objc.Send[bool](tv, selHasMarkedText) {

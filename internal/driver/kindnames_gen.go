@@ -264,6 +264,7 @@ var eventKindNames = map[EventKind]string{
 	EventMediaCommand:          "EventMediaCommand",
 	EventTrayVisible:           "EventTrayVisible",
 	EventIdleTime:              "EventIdleTime",
+	EventTextCommand:           "EventTextCommand",
 }
 
 // String returns the kind's name, as a log or an event prints it.
