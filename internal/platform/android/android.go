@@ -602,7 +602,7 @@ func (s *surface) serve(app engine.App, opts Options, test *testOpen) {
 			s.folderPersist.Store(fourth&capFolderPersist != 0)
 			s.fetchNoRedirect.Store(fourth&capFetchNoRedirect != 0)
 			s.dataSync.Store(fourth&capDataSync != 0)
-			env.NowPlaying = fifth&capNowPlaying != 0 && third&capExtendedMessages != 0
+			env.NowPlaying = nowPlayingSupported(third, fifth)
 			s.nowPlayingCap.Store(env.NowPlaying)
 			// The bulk hello waits for the first environment, which says whether the runtime reads extended messages: one that does not keeps both sides on complete messages (errNoExtendedMessages).
 			if s.extendedMessages.Load() && s.bulkHello.CompareAndSwap(false, true) {

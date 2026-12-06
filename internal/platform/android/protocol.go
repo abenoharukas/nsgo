@@ -626,7 +626,15 @@ const capWebSnapshot = 1
 // capWebSubresources is the fifth capability byte's bit for a runtime that reads WebConfig.Subresources after a web view's headers and refuses the requests it does not allow (Protocol.CAP_WEB_SUBRESOURCES): one built before it would misread the rest of the batch, so Go sends it no policy and the view no page (filterWebSubresources).
 const capWebSubresources = 2
 
-// readFifthCapabilities reads the fifth capability byte, which ends the environment after the fourth, whose bits are all taken; a runtime built before it, which ends at the fourth, reads as having none of its bits. Its bits: capWebSnapshot and capWebSubresources.
+// capNowPlaying is the fifth capability byte's bit for a runtime that reads extNowPlaying and publishes through a MediaSession (Protocol.CAP_NOW_PLAYING): one built before it leaves the bit clear and reports Env.CanShowNowPlaying false.
+const capNowPlaying = 4
+
+// nowPlayingSupported reports whether a runtime with these third and fifth capability bytes publishes Now Playing: it reads extNowPlaying, an extended message, only when it also reads extended messages.
+func nowPlayingSupported(third, fifth byte) bool {
+	return fifth&capNowPlaying != 0 && third&capExtendedMessages != 0
+}
+
+// readFifthCapabilities reads the fifth capability byte, which ends the environment after the fourth, whose bits are all taken; a runtime built before it, which ends at the fourth, reads as having none of its bits. Its bits: capWebSnapshot, capWebSubresources and capNowPlaying.
 func readFifthCapabilities(r *reader) byte {
 	if len(r.buf) > 0 {
 		return r.byte()
@@ -648,9 +656,6 @@ const capFetchNoRedirect = 64
 
 // capDataSync is the fourth capability byte's bit for a runtime that reads extDataSync and runs DataSyncService (Protocol.CAP_DATA_SYNC): Go sends extDataSync only when this bit is set.
 const capDataSync = 128
-
-// capNowPlaying is the fifth capability byte's bit for a runtime that reads extNowPlaying and publishes through a MediaSession (Protocol.CAP_NOW_PLAYING): older runtimes omit the fifth byte and report Env.CanShowNowPlaying false.
-const capNowPlaying = 4
 
 // readEnvironmentCapabilities reads the environment as readEnvironment does, with the third and fourth capability bytes, which say what the runtime itself can do (cap* bits) rather than the device, so they stay out of driver.Environment.
 func readEnvironmentCapabilities(r *reader) (driver.Environment, byte, byte) {

@@ -73,30 +73,20 @@ func TestNowPlayingCapabilityAndProtocol(t *testing.T) {
 	}
 
 	for _, c := range []struct {
-		third byte
-		fifth []byte
-		want  bool
+		third, fifth byte
+		want         bool
 	}{
-		{capExtendedMessages, nil, false},
-		{capExtendedMessages, []byte{0}, false},
-		{0, []byte{capNowPlaying}, false},
-		{capExtendedMessages, []byte{capNowPlaying}, true},
+		{capExtendedMessages, 0, false},
+		{capExtendedMessages, capWebSnapshot | capWebSubresources, false},
+		{0, capNowPlaying, false},
+		{capExtendedMessages, capNowPlaying, true},
 	} {
-		var w writer
-		writeBaseEnvironment(&w, "en-US")
-		w.byte(1)
-		for range 4 {
-			w.str("")
+		if got := nowPlayingSupported(c.third, c.fifth); got != c.want {
+			t.Errorf("third %d fifth %d: nowPlayingSupported = %v, want %v", c.third, c.fifth, got, c.want)
 		}
-		w.byte(c.third)
-		w.flags(false)
-		w.str("")
-		w.byte(capDataSync)
-		w.buf = append(w.buf, c.fifth...)
-		r := reader{w.buf}
-		if env, _, _ := readEnvironmentCapabilities(&r); env.NowPlaying != c.want {
-			t.Errorf("third %d fifth %v: env.NowPlaying = %v, want %v", c.third, c.fifth, env.NowPlaying, c.want)
-		}
+	}
+	if capNowPlaying&(capWebSnapshot|capWebSubresources) != 0 {
+		t.Errorf("capNowPlaying %d shares a bit of the fifth capability byte with capWebSnapshot or capWebSubresources", capNowPlaying)
 	}
 }
 
